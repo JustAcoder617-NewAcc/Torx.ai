@@ -26,6 +26,8 @@ Seu objetivo é funcionar como um assistente capaz de:
 - Auxiliar em tarefas gerais.
 - Evoluir futuramente com ferramentas, automações e agentes especializados.
 
+E o Torx-Code é um Agente de IA (como o (opencode)[opencode.ai)), que, usando o própio Torx, consegue programar o que você pedir e ler arquivos, direto no seu workspace!
+
 ---
 
 ## ⚙️ Tecnologia
