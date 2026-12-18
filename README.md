@@ -137,4 +137,4 @@ A licença do projeto ainda está sendo definida.
 
 ---
 
-**Torx.ai — Think. Create. Solve.** ☄️
+**Torx.ai — Pense. Crie. Resolve.** ☄️
