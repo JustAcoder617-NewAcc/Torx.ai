@@ -1,3 +1,5 @@
 /.vscode
 .env
 /venv
+Torx_Coder/__pycache__
+__pycache__/ 
