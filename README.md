@@ -7,6 +7,7 @@ O **Torx** é um projeto de inteligência artificial desenvolvido pela **Torx Co
 
 Construído sobre modelos de linguagem executados pelo [Ollama](https://ollama.com/), o Torx busca oferecer uma experiência de IA local, permitindo que o usuário execute seu próprio assistente sem depender obrigatoriamente de serviços de IA na nuvem.
 
+Porém não existe apenas o Torx: Agora também temos o **Torx-Code**! Seu novo agente de IA do ecossistema Torx.ai, que consegue escrever coisas e programar o que você pedir!
 ---
 
 ## 🧠 Sobre o projeto
