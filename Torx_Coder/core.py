@@ -11,7 +11,8 @@ class AgentCore:
         base_url,
         tools,
         max_iterations=10,
-        temperature=0.2
+        temperature=0.2,
+        system_prompt=None
     ):
 
         self.model = model
@@ -20,10 +21,7 @@ class AgentCore:
         self.max_iterations = max_iterations
         self.temperature = temperature
 
-        self.messages = [
-            {
-                "role": "system",
-                "content": """
+        default_system = """
 Você é um agente autônomo de programação.
 
 Seu trabalho é modificar projetos reais utilizando
@@ -44,6 +42,11 @@ Você não precisa criar códigos em linguagem nenhuma para escrever ler ou faze
 Escreva código em um arquivo apenas se o usuário pedir.
 Caso o usuário peça, explique passo a passo de algo para ele.
 """
+
+        self.messages = [
+            {
+                "role": "system",
+                "content": system_prompt or default_system
             }
         ]
 

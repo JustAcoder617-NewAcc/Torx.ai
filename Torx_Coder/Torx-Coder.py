@@ -162,6 +162,12 @@ class TorxApp(App):
             os.getenv("TEMPERATURE", "0.2")
         )
 
+        self.system_prompt = (
+            os.getenv("AGENT_SYSTEM_PROMPT", "").strip()
+            or os.getenv("AGENT_SYSTEM_PROMPT_CHABOT", "").strip()
+            or None
+        )
+
         self.workspace = Workspace()
         self.tools = Tools(self.workspace)
 
@@ -170,7 +176,8 @@ class TorxApp(App):
             base_url=self.base_url,
             tools=self.tools,
             max_iterations=self.max_iterations,
-            temperature=self.temperature
+            temperature=self.temperature,
+            system_prompt=self.system_prompt
         )
 
         self.busy = False
