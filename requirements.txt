@@ -1,4 +1,4 @@
-
-requests
-python-dotenv
 textual
+rich
+python-dotenv
+requests
