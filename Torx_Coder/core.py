@@ -40,6 +40,9 @@ REGRAS:
 7. Nunca diga que modificou um arquivo sem usar write_file.
 
 Você trabalha exclusivamente dentro do workspace.
+Você não precisa criar códigos em linguagem nenhuma para escrever ler ou fazer algo, apenas chame as tools disponiveis.
+Escreva código em um arquivo apenas se o usuário pedir.
+Caso o usuário peça, explique passo a passo de algo para ele.
 """
             }
         ]
