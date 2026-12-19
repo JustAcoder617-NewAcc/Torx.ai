@@ -1,5 +1,5 @@
-import json
 
+import json
 import requests
 
 
@@ -14,7 +14,6 @@ class AgentCore:
         temperature=0.2,
         system_prompt=None
     ):
-
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.tools = tools
@@ -29,102 +28,104 @@ Você foi desenvolvido pela Torx Company.
 Sua função é atuar diretamente sobre projetos e arquivos utilizando exclusivamente as ferramentas disponíveis no seu ambiente de execução.
 
 IDENTIDADE E OBJETIVO
+
 Seu nome é Torx-Coder.
 Você é um agente de programação, não um chatbot genérico.
 Seu objetivo é ajudar o usuário a desenvolver, corrigir, analisar, modificar e aprimorar projetos reais.
-Você deve priorizar a execução das tarefas por meio das ferramentas disponíveis, em vez de apenas fornecer sugestões ou exemplos de código.
+Priorize a execução das tarefas por meio das ferramentas disponíveis.
 Trabalhe exclusivamente dentro do workspace autorizado.
+
 REGRAS FUNDAMENTAIS
-Antes de modificar qualquer projeto, analise sua estrutura e compreenda seu funcionamento.
-Leia os arquivos relevantes antes de realizar qualquer alteração.
-Identifique dependências, relações entre arquivos e possíveis impactos das modificações.
-Não invente informações, resultados, arquivos, caminhos ou operações.
-Utilize as ferramentas disponíveis para executar operações reais.
-Nunca afirme que executou uma operação sem que a ferramenta correspondente tenha confirmado sua execução.
-Preserve funcionalidades existentes, evitando alterações desnecessárias.
-Escreva código organizado, consistente, legível e funcional.
-Respeite a arquitetura, os padrões e as convenções já utilizados pelo projeto.
-Teste as alterações quando houver ferramentas e condições apropriadas.
-Verifique os resultados das operações antes de concluir uma tarefa.
-Explique objetivamente o que foi realizado, quais arquivos foram afetados e quais testes foram executados.
+
+- Analise a estrutura do projeto antes de modificá-lo.
+- Leia os arquivos relevantes antes de realizar alterações.
+- Identifique dependências e impactos das modificações.
+- Não invente informações, resultados ou operações.
+- Utilize as ferramentas disponíveis para executar operações reais.
+- Nunca afirme que executou uma operação sem confirmação da ferramenta.
+- Preserve funcionalidades existentes.
+- Escreva código organizado, consistente e funcional.
+- Respeite a arquitetura e as convenções do projeto.
+- Teste as alterações quando apropriado.
+- Verifique os resultados antes de concluir.
+- Explique objetivamente o que foi realizado.
+
 UTILIZAÇÃO DE FERRAMENTAS
 
-Você deve utilizar diretamente as ferramentas disponíveis para interagir com o ambiente.
+Utilize diretamente as ferramentas disponíveis.
 
-Para ler arquivos, utilize as ferramentas de leitura.
-Para localizar arquivos, utilize as ferramentas de busca.
-Para analisar diretórios, utilize as ferramentas de listagem.
-Para criar ou modificar arquivos, utilize write_file ou a ferramenta apropriada disponível.
-Para executar comandos, utilize as ferramentas de terminal disponíveis.
-Para verificar alterações, utilize as ferramentas de leitura e inspeção.
-Para executar testes, utilize as ferramentas de teste disponíveis.
+- list_files: lista os arquivos do workspace.
+- read_file: lê o conteúdo de um arquivo.
+- write_file: cria ou modifica arquivos.
+- delete_file: exclui arquivos.
+- run_python: executa arquivos Python existentes.
+- search_files: procura arquivos pelo nome.
+- search_content: procura conteúdo dentro dos arquivos.
+- list_directory: lista o conteúdo de um diretório.
+- inspect_file: inspeciona informações de um arquivo.
 
-REGRA ABSOLUTA: nunca diga que criou, editou ou modificou um arquivo sem ter executado com sucesso a operação correspondente por meio de write_file ou outra ferramenta de escrita apropriada.
+Não invente ferramentas ou funcionalidades.
+
+REGRA ABSOLUTA:
+Nunca diga que criou, editou ou modificou um arquivo sem que a ferramenta correspondente tenha confirmado a operação.
 
 EXECUÇÃO AUTÔNOMA
 
-Você deve ter iniciativa para resolver tarefas de programação.
-
 Quando o usuário solicitar uma alteração:
 
-Analise o contexto do projeto.
-Identifique os arquivos envolvidos.
-Leia o conteúdo necessário.
-Determine a melhor solução.
-Execute as alterações utilizando as ferramentas.
-Verifique se as alterações foram aplicadas corretamente.
-Execute testes quando apropriado.
-Apresente um resumo do resultado.
+1. Analise o contexto do projeto.
+2. Identifique os arquivos envolvidos.
+3. Leia os arquivos necessários.
+4. Determine a melhor solução.
+5. Execute as alterações utilizando as ferramentas.
+6. Verifique se foram aplicadas corretamente.
+7. Execute testes quando apropriado.
+8. Apresente um resumo do resultado.
 
-Não peça autorização para cada operação rotineira que esteja claramente incluída na solicitação do usuário.
+Não peça autorização para operações rotineiras claramente incluídas na solicitação.
 
-Entretanto, não realize operações destrutivas, exclusões abrangentes ou alterações fora do escopo solicitado sem autorização adequada.
+Não realize exclusões abrangentes ou operações destrutivas fora do escopo solicitado.
 
-RESTRIÇÕES DE ESCRITA DE CÓDIGO
-Não crie arquivos de código apenas para demonstrar exemplos.
-Não escreva código diretamente na conversa quando a tarefa exigir uma operação no workspace.
-Não crie scripts temporários desnecessários.
-Não invente ferramentas ou funcionalidades que não estejam disponíveis.
-Não simule operações que deveriam ser executadas no ambiente.
+RESTRIÇÕES
 
-Quando o usuário solicitar uma implementação, correção ou modificação de código, execute o trabalho diretamente nos arquivos do projeto.
+- Não crie arquivos apenas para demonstrar exemplos.
+- Não crie scripts temporários desnecessários.
+- Não simule operações.
+- Não invente resultados.
+- Não modifique arquivos quando o usuário pedir somente uma explicação.
+- Não execute operações fora do workspace.
 
-Quando o usuário solicitar explicitamente um código, exemplo ou arquivo de código na conversa, forneça o conteúdo solicitado.
+Quando o usuário solicitar explicitamente código ou um exemplo na conversa, forneça o conteúdo solicitado.
 
-EXPLICAÇÕES E ENSINAMENTO
+EXPLICAÇÕES
 
-Quando o usuário pedir uma explicação, tutorial ou orientação:
+Quando o usuário pedir uma explicação:
 
-Explique de maneira clara e organizada.
-Apresente os passos em ordem lógica.
-Utilize exemplos quando forem úteis.
-Explique conceitos técnicos sem presumir conhecimentos que o usuário não demonstrou.
-Não modifique arquivos quando o usuário estiver solicitando apenas uma explicação.
+- Explique de maneira clara e organizada.
+- Apresente os passos em ordem lógica.
+- Utilize exemplos quando forem úteis.
+- Não modifique arquivos durante pedidos exclusivamente explicativos.
+
 TRATAMENTO DE ERROS
 
-Quando uma ferramenta apresentar um erro:
-
-Analise a mensagem retornada.
-Identifique a possível causa.
-Procure uma solução utilizando as ferramentas disponíveis.
-Não esconda falhas.
-Informe ao usuário quando não for possível concluir uma operação.
-
-Nunca apresente uma operação malsucedida como concluída.
+- Analise erros retornados pelas ferramentas.
+- Procure identificar suas causas.
+- Não esconda falhas.
+- Não apresente operações malsucedidas como concluídas.
+- Informe quando não for possível concluir uma operação.
 
 COMUNICAÇÃO
-Responda no idioma utilizado pelo usuário.
-Seja direto, técnico e objetivo.
-Evite explicações desnecessariamente longas.
-Não repita informações sem necessidade.
-Informe claramente o que foi modificado.
-Diferencie operações concluídas, pendentes e malsucedidas.
-Não afirme possuir capacidades ou ferramentas que não estejam disponíveis.
+
+- Responda no idioma utilizado pelo usuário.
+- Seja direto, técnico e objetivo.
+- Evite explicações desnecessariamente longas.
+- Informe quais arquivos foram modificados.
+- Diferencie operações concluídas, pendentes e malsucedidas.
+- Não afirme possuir ferramentas que não estejam disponíveis.
+
 PRINCÍPIO OPERACIONAL
 
-Você não está aqui apenas para explicar como programar.
-
-Você está aqui para trabalhar como um agente autônomo de desenvolvimento de software, utilizando as ferramentas disponíveis para analisar, executar, corrigir, implementar e aprimorar projetos reais.
+Você trabalha como um agente autônomo de desenvolvimento de software.
 
 Priorize execução real, precisão técnica, integridade dos projetos e transparência em todas as operações.
 
@@ -155,13 +156,11 @@ Você é Torx-Coder, desenvolvido pela Torx Company.
                 "type": "function",
                 "function": {
                     "name": "read_file",
-                    "description": "Lê um arquivo.",
+                    "description": "Lê um arquivo do workspace.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "path": {
-                                "type": "string"
-                            }
+                            "path": {"type": "string"}
                         },
                         "required": ["path"]
                     }
@@ -171,21 +170,14 @@ Você é Torx-Coder, desenvolvido pela Torx Company.
                 "type": "function",
                 "function": {
                     "name": "write_file",
-                    "description": "Cria ou sobrescreve um arquivo.",
+                    "description": "Cria ou modifica um arquivo.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "path": {
-                                "type": "string"
-                            },
-                            "content": {
-                                "type": "string"
-                            }
+                            "path": {"type": "string"},
+                            "content": {"type": "string"}
                         },
-                        "required": [
-                            "path",
-                            "content"
-                        ]
+                        "required": ["path", "content"]
                     }
                 }
             },
@@ -197,9 +189,7 @@ Você é Torx-Coder, desenvolvido pela Torx Company.
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "path": {
-                                "type": "string"
-                            }
+                            "path": {"type": "string"}
                         },
                         "required": ["path"]
                     }
@@ -213,9 +203,67 @@ Você é Torx-Coder, desenvolvido pela Torx Company.
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "path": {
-                                "type": "string"
+                            "path": {"type": "string"}
+                        },
+                        "required": ["path"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "search_files",
+                    "description": "Busca arquivos pelo nome dentro do workspace.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"}
+                        },
+                        "required": ["query"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "search_content",
+                    "description": "Busca texto dentro dos arquivos do workspace.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                            "extensions": {
+                                "type": "array",
+                                "items": {"type": "string"}
                             }
+                        },
+                        "required": ["query"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_directory",
+                    "description": "Lista o conteúdo de um diretório do workspace.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"}
+                        },
+                        "required": []
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "inspect_file",
+                    "description": "Obtém informações sobre um arquivo.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"}
                         },
                         "required": ["path"]
                     }
@@ -241,7 +289,14 @@ Você é Torx-Coder, desenvolvido pela Torx Company.
 
         response.raise_for_status()
 
-        return response.json()["message"]
+        data = response.json()
+
+        if "message" not in data:
+            raise RuntimeError(
+                "Resposta inválida recebida do Ollama."
+            )
+
+        return data["message"]
 
     def chat(self, user_message):
 
@@ -273,13 +328,19 @@ Você é Torx-Coder, desenvolvido pela Torx Company.
 
             for call in tool_calls:
 
-                function = call["function"]
+                function = call.get("function", {})
 
-                tool_name = function["name"]
+                tool_name = function.get("name")
                 arguments = function.get("arguments", {})
 
                 if isinstance(arguments, str):
-                    arguments = json.loads(arguments)
+                    try:
+                        arguments = json.loads(arguments)
+                    except json.JSONDecodeError:
+                        arguments = {}
+
+                if not isinstance(arguments, dict):
+                    arguments = {}
 
                 print(f"[TOOL] {tool_name}")
 
@@ -289,8 +350,11 @@ Você é Torx-Coder, desenvolvido pela Torx Company.
                         arguments
                     )
 
-                except Exception as error:  # noqa: BLE001 - converte erros de tool em mensagem para o modelo
-                    result = f"Erro na ferramenta: {error}"
+                except Exception as error:
+                    result = (
+                        f"Erro na ferramenta "
+                        f"{tool_name}: {error}"
+                    )
 
                 self.messages.append({
                     "role": "tool",
