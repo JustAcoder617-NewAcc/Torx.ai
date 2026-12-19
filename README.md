@@ -80,7 +80,7 @@ ollama create Torx.ai -f Modelfile
 ### 5. Execute o Torx
 
 ```bash
-ollama run torx
+ollama run Torx.ai
 ```
 
 Pronto! Seu Torx estará funcionando localmente pelo terminal.
