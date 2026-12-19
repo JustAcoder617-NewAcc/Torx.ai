@@ -1,19 +1,17 @@
-
-import os
+#!/usr/bin/env python3
 import asyncio
+import os
 from pathlib import Path
+from typing import ClassVar
 
+from .core import AgentCore
 from dotenv import load_dotenv
-
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Header, Footer, Static, Input, RichLog
-from rich.text import Text
-
-from workspace import Workspace
-from tools import Tools
-from core import AgentCore
-
+from textual.widgets import Footer, Header, Input, RichLog, Static
+from .tools import Tools
+from .workspace import Workspace
 
 # ============================================================
 # CONFIGURATION
@@ -127,7 +125,7 @@ class TorxApp(App):
     }
     """
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [  # type: ignore[assignment]
         ("ctrl+c", "quit", "Sair"),
         ("ctrl+l", "clear_chat", "Limpar"),
         ("ctrl+r", "refresh_files", "Atualizar arquivos"),
@@ -363,8 +361,7 @@ class TorxApp(App):
             else:
                 result = "\n".join(files)
 
-        except Exception as error:
-
+        except Exception as error:  # noqa: BLE001 - handler de UI: exibe erro inesperado ao usuário
             result = f"Erro ao listar arquivos: {error}"
 
         self.query_one("#file-list", Static).update(result)
@@ -483,8 +480,7 @@ class TorxApp(App):
                 "green"
             )
 
-        except Exception as error:
-
+        except Exception as error:  # noqa: BLE001 - handler de UI: exibe erro inesperado ao usuário
             self.write_log(
                 "ERROR",
                 str(error),

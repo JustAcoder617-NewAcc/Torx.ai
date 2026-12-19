@@ -22,4 +22,4 @@ jobs:
           python-version: '3.13'
           cache: 'pip'
       - name: Check Python syntax
-        run: python -m compileall -q torx_chat.py Torx_Coder
+        run: python -m compileall -q Torx_Chat/torx_chat.py Torx_Coder

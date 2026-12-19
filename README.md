@@ -73,7 +73,8 @@ cd Torx.ai
 ### 4. Crie o modelo Torx
 
 ```bash
-ollama create torx -f Modelfile
+cd Torx_Configs
+ollama create Torx.ai -f Modelfile
 ```
 
 ### 5. Execute o Torx

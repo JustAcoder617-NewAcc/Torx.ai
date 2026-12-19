@@ -1,0 +1,761 @@
+#!/usr/bin/env python3
+
+import os
+import json
+import asyncio
+from pathlib import Path
+from typing import ClassVar
+
+import requests
+from dotenv import load_dotenv
+
+from rich.text import Text
+
+from textual.app import App, ComposeResult
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Header, Footer, Input, RichLog, Static
+
+
+# ============================================================
+# CARREGAMENTO DO .ENV
+# ============================================================
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+ENV_PATH = BASE_DIR / ".env"
+
+load_dotenv(ENV_PATH, override=True)
+
+
+def get_env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
+
+# ============================================================
+# TORX AI - CHATBOT
+# ============================================================
+
+class TorxChatApp(App):
+
+    TITLE = "Torx AI"
+    SUB_TITLE = "Chatbot Local"
+
+    CSS = """
+    Screen {
+        background: #0b0f19;
+        color: #e2e8f0;
+    }
+
+    Header {
+        background: #111827;
+        color: #22d3ee;
+    }
+
+    Footer {
+        background: #111827;
+    }
+
+    #main-container {
+        height: 1fr;
+    }
+
+    #sidebar {
+        width: 34;
+        background: #111827;
+        border-right: solid #263449;
+        padding: 1 2;
+    }
+
+    #brand {
+        color: #22d3ee;
+        text-style: bold;
+        margin-bottom: 1;
+    }
+
+    .section-title {
+        color: #60a5fa;
+        text-style: bold;
+        margin-top: 1;
+        margin-bottom: 1;
+    }
+
+    .info {
+        color: #94a3b8;
+        margin-bottom: 1;
+    }
+
+    #chat-panel {
+        width: 1fr;
+        padding: 1 2;
+    }
+
+    #chat-title {
+        color: #22d3ee;
+        text-style: bold;
+        margin-bottom: 1;
+    }
+
+    #chat-log {
+        height: 1fr;
+        border: solid #263449;
+        background: #0f172a;
+        padding: 1;
+    }
+
+    #status {
+        height: 1;
+        color: #4ade80;
+        margin-top: 1;
+    }
+
+    #prompt {
+        margin-top: 1;
+        border: solid #2563eb;
+        background: #111827;
+    }
+
+    #prompt:focus {
+        border: solid #22d3ee;
+    }
+    """
+
+    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
+        ("ctrl+c", "quit", "Sair"),
+        ("ctrl+l", "clear_chat", "Limpar"),
+        ("ctrl+r", "reset_chat", "Resetar"),
+    ]
+
+    # ========================================================
+    # INICIALIZAÇÃO
+    # ========================================================
+
+    def __init__(self):
+
+        super().__init__()
+
+        self.provider = get_env(
+            "LLM_PROVIDER",
+            "ollama"
+        ).lower()
+
+        self.model = get_env(
+            "LLM_MODEL"
+        )
+
+        self.base_url = get_env(
+            "OLLAMA_BASE_URL",
+            "http://localhost:11434"
+        ).rstrip("/")
+
+        self.chatbot_name = get_env(
+            "CHATBOT_NAME",
+            "Torx AI"
+        )
+
+        self.system_prompt = get_env(
+            "AGENT_SYSTEM_PROMPT_CHABOT"
+        )
+
+        self.temperature = float(
+            get_env("TEMPERATURE", "0.7")
+        )
+
+        self.max_tokens = int(
+            get_env("MAX_TOKENS", "2048")
+        )
+
+
+        if self.provider != "ollama":
+            raise RuntimeError(
+                f"Provedor não suportado: {self.provider}"
+            )
+
+        if not self.model:
+            raise ValueError(
+                "LLM_MODEL não foi definido no .env."
+            )
+
+        if not self.chatbot_name:
+            raise ValueError(
+                "CHATBOT_NAME não foi definido no .env."
+            )
+
+        if not self.system_prompt:
+            raise ValueError(
+                "AGENT_SYSTEM_PROMPT_CHABOT não foi definido no .env."
+            )
+
+        if not 0 <= self.temperature <= 2:
+            raise ValueError(
+                "TEMPERATURE deve estar entre 0 e 2."
+            )
+
+        if self.max_tokens <= 0:
+            raise ValueError(
+                "MAX_TOKENS deve ser positivo."
+            )
+
+
+        self.messages = []
+        self.busy = False
+
+    # ========================================================
+    # INTERFACE
+    # ========================================================
+
+    def compose(self) -> ComposeResult:
+
+        yield Header()
+
+        with Horizontal(id="main-container"):
+
+            with Vertical(id="sidebar"):
+
+                yield Static(
+                    "◆ TORX AI",
+                    id="brand"
+                )
+
+                yield Static(
+                    "CHATBOT",
+                    classes="section-title"
+                )
+
+                yield Static(
+                    self.chatbot_name,
+                    classes="info"
+                )
+
+                yield Static(
+                    "MODELO",
+                    classes="section-title"
+                )
+
+                yield Static(
+                    self.model,
+                    classes="info",
+                    id="model-info"
+                )
+
+                yield Static(
+                    "COMANDOS",
+                    classes="section-title"
+                )
+
+                yield Static(
+                    "/help   mostrar ajuda\n"
+                    "/clear  limpar tela\n"
+                    "/reset  resetar conversa\n"
+                    "/model  mostrar modelo\n"
+                    "/exit   sair",
+                    classes="info"
+                )
+
+            with Vertical(id="chat-panel"):
+
+                yield Static(
+                    "CHAT",
+                    id="chat-title"
+                )
+
+                yield RichLog(
+                    id="chat-log",
+                    wrap=True,
+                    markup=False,
+                    highlight=False,
+                    auto_scroll=True
+                )
+
+                yield Static(
+                    "● STARTING...",
+                    id="status"
+                )
+
+                yield Input(
+                    placeholder="Digite sua mensagem...",
+                    id="prompt"
+                )
+
+        yield Footer()
+
+    # ========================================================
+    # INICIALIZAÇÃO DA INTERFACE
+    # ========================================================
+
+    async def on_mount(self):
+
+        self.write_log(
+            "SYSTEM",
+            "Chatbot inicializado.",
+            "bold green"
+        )
+
+        self.write_log(
+            "SYSTEM",
+            f"Modelo carregado: {self.model}",
+            "cyan"
+        )
+
+        self.write_log(
+            self.chatbot_name.upper(),
+            "Olá! Como posso ajudar?",
+            "bold white"
+        )
+
+        self.query_one(
+            "#prompt",
+            Input
+        ).focus()
+
+        self.run_worker(
+            self.check_ollama(),
+            exclusive=False,
+            thread=False
+        )
+
+    # ========================================================
+    # LOG
+    # ========================================================
+
+    def write_log(
+        self,
+        author: str,
+        message: str,
+        style: str = "white"
+    ):
+
+        log = self.query_one(
+            "#chat-log",
+            RichLog
+        )
+
+        log.write(
+            Text(
+                f"\n{author} > ",
+                style="bold " + style
+            )
+        )
+
+        log.write(
+            Text(
+                str(message),
+                style=style
+            )
+        )
+
+    # ========================================================
+    # STATUS
+    # ========================================================
+
+    def set_status(
+        self,
+        message: str,
+        color: str = "green"
+    ):
+
+        status = self.query_one(
+            "#status",
+            Static
+        )
+
+        status.update(
+            Text(
+                f"● {message}",
+                style=color
+            )
+        )
+
+    # ========================================================
+    # VERIFICAR O OLLAMA
+    # ========================================================
+
+    async def check_ollama(self):
+
+        try:
+
+            def check():
+
+                response = requests.get(
+                    f"{self.base_url}/api/tags",
+                    timeout=10
+                )
+
+                response.raise_for_status()
+
+                return response.json()
+
+            data = await asyncio.to_thread(check)
+
+            models = [
+                item.get("name", "")
+                for item in data.get("models", [])
+            ]
+
+            self.set_status(
+                "CONNECTED",
+                "#4ade80"
+            )
+
+            self.write_log(
+                "SYSTEM",
+                "Conexão com Ollama estabelecida.",
+                "green"
+            )
+
+            available = (
+                self.model in models
+                or self.model.split(":")[0]
+                in [
+                    name.split(":")[0]
+                    for name in models
+                ]
+            )
+
+            if not available:
+
+                self.write_log(
+                    "WARNING",
+                    f"Modelo configurado não encontrado: {self.model}",
+                    "yellow"
+                )
+
+                self.write_log(
+                    "SYSTEM",
+                    "Verifique o modelo com: ollama list",
+                    "yellow"
+                )
+
+        except requests.exceptions.RequestException:
+
+            self.set_status(
+                "OLLAMA OFFLINE",
+                "#ef4444"
+            )
+
+            self.write_log(
+                "ERROR",
+                f"Não foi possível conectar ao Ollama: {self.base_url}",
+                "bold red"
+            )
+
+    # ========================================================
+    # LIMPAR TELA
+    # ========================================================
+
+    def action_clear_chat(self):
+
+        self.query_one(
+            "#chat-log",
+            RichLog
+        ).clear()
+
+        self.set_status("READY")
+
+    # ========================================================
+    # RESETAR CONVERSA
+    # ========================================================
+
+    def action_reset_chat(self):
+
+        self.reset_messages()
+
+        self.query_one(
+            "#chat-log",
+            RichLog
+        ).clear()
+
+        self.write_log(
+            "SYSTEM",
+            "Histórico da conversa resetado.",
+            "yellow"
+        )
+
+        self.set_status("READY")
+
+    def reset_messages(self):
+
+        self.messages = []
+
+    # ========================================================
+    # RECEBER MENSAGENS
+    # ========================================================
+
+    async def on_input_submitted(
+        self,
+        event: Input.Submitted
+    ):
+
+        prompt = event.value.strip()
+
+        event.input.value = ""
+
+        if not prompt:
+            return
+
+        command = prompt.lower()
+
+        if command in (
+            "/exit",
+            "/quit",
+            "exit",
+            "quit"
+        ):
+
+            self.exit()
+            return
+
+        if command == "/clear":
+
+            self.action_clear_chat()
+            return
+
+        if command == "/reset":
+
+            self.action_reset_chat()
+            return
+
+        if command == "/help":
+
+            self.write_log(
+                "HELP",
+                "/help   mostrar ajuda\n"
+                "/clear  limpar tela\n"
+                "/reset  resetar conversa\n"
+                "/model  mostrar modelo\n"
+                "/exit   sair\n"
+                "Ctrl+L  limpar tela\n"
+                "Ctrl+R  resetar conversa",
+                "cyan"
+            )
+
+            return
+
+        if command == "/model":
+
+            self.write_log(
+                "SYSTEM",
+                f"Modelo: {self.model}",
+                "cyan"
+            )
+
+            return
+
+        if self.busy:
+
+            self.write_log(
+                "SYSTEM",
+                "Aguarde a resposta atual terminar.",
+                "yellow"
+            )
+
+            return
+
+        self.write_log(
+            "YOU",
+            prompt,
+            "bold cyan"
+        )
+
+        self.busy = True
+
+        self.set_status(
+            "THINKING...",
+            "#f59e0b"
+        )
+
+        self.run_worker(
+            self.ask_model(prompt),
+            exclusive=False,
+            thread=False
+        )
+
+    # ========================================================
+    # EXECUTAR CHATBOT
+    # ========================================================
+
+    async def ask_model(self, prompt: str):
+
+        try:
+
+            answer = await self._request_chat(prompt)
+
+            self.write_log(
+                self.chatbot_name.upper(),
+                answer,
+                "white"
+            )
+
+            self.set_status(
+                "READY",
+                "#4ade80"
+            )
+
+        except requests.exceptions.ConnectionError:
+
+            self.write_log(
+                "ERROR",
+                "Não foi possível conectar ao Ollama.",
+                "bold red"
+            )
+
+            self.set_status(
+                "CONNECTION ERROR",
+                "#ef4444"
+            )
+
+        except requests.exceptions.Timeout:
+
+            self.write_log(
+                "ERROR",
+                "Tempo limite excedido.",
+                "bold red"
+            )
+
+            self.set_status(
+                "TIMEOUT",
+                "#ef4444"
+            )
+
+        except requests.exceptions.HTTPError as error:
+
+            self.write_log(
+                "ERROR",
+                f"Erro HTTP: {error}",
+                "bold red"
+            )
+
+            self.set_status(
+                "HTTP ERROR",
+                "#ef4444"
+            )
+
+        except Exception as error:
+
+            self.write_log(
+                "ERROR",
+                str(error),
+                "bold red"
+            )
+
+            self.set_status(
+                "ERROR",
+                "#ef4444"
+            )
+
+        finally:
+
+            self.busy = False
+
+            self.query_one(
+                "#prompt",
+                Input
+            ).focus()
+
+    # ========================================================
+    # COMUNICAÇÃO COM O OLLAMA
+    # ========================================================
+
+    async def _request_chat(self, prompt: str):
+
+        user_message = {
+            "role": "user",
+            "content": prompt
+        }
+
+        self.messages.append(user_message)
+
+        # SYSTEM PROMPT DO .ENV
+        # É ENVIADO EM TODAS AS REQUISIÇÕES.
+
+        messages = [
+            {
+                "role": "system",
+                "content": self.system_prompt
+            },
+            *self.messages
+        ]
+
+        def call():
+
+            response = requests.post(
+                f"{self.base_url}/api/chat",
+
+                json={
+                    "model": self.model,
+                    "messages": messages,
+                    "stream": True,
+
+                    "options": {
+                        "temperature": self.temperature,
+                        "num_predict": self.max_tokens
+                    }
+                },
+
+                stream=True,
+                timeout=(10, 180)
+            )
+
+            response.raise_for_status()
+
+            chunks = []
+
+            try:
+
+                for line in response.iter_lines():
+
+                    if not line:
+                        continue
+
+                    data = json.loads(line)
+
+                    content = (
+                        data.get("message", {})
+                        .get("content", "")
+                    )
+
+                    if content:
+                        chunks.append(content)
+
+                    if data.get("done", False):
+                        break
+
+            finally:
+
+                response.close()
+
+            return "".join(chunks).strip()
+
+        try:
+
+            answer = await asyncio.to_thread(call)
+
+            if not answer:
+                answer = "(sem resposta)"
+
+            self.messages.append(
+                {
+                    "role": "assistant",
+                    "content": answer
+                }
+            )
+
+            return answer
+
+        except Exception:
+
+            if (
+                self.messages
+                and self.messages[-1] is user_message
+            ):
+
+                self.messages.pop()
+
+            raise
+
+
+# ============================================================
+# EXECUTAR APLICAÇÃO
+# ============================================================
+
+if __name__ == "__main__":
+
+    TorxChatApp().run()

@@ -1,10 +1,11 @@
 
 from pathlib import Path
+from typing import ClassVar
 
 
 class Workspace:
 
-    EXCLUDED = {
+    EXCLUDED: ClassVar[set[str]] = {
         ".git",
         ".venv",
         "venv",

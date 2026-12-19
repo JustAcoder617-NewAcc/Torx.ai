@@ -24,4 +24,4 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt mypy
       - name: Run mypy
-        run: mypy --ignore-missing-imports torx_chat.py Torx_Coder
+        run: mypy --ignore-missing-imports Torx_Chat/torx_chat.py Torx_Coder
