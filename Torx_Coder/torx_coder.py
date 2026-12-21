@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 import asyncio
 import os
+import sys
+import threading
 from pathlib import Path
 from typing import ClassVar
 
-from .core import AgentCore
 from dotenv import load_dotenv
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.message import Message
 from textual.widgets import Footer, Header, Input, RichLog, Static
+
+from .core import AgentCore, AgentEvent, sanitize_text
 from .tools import Tools
 from .workspace import Workspace
 
@@ -27,9 +31,42 @@ if not ENV_PATH.exists():
 load_dotenv(ENV_PATH)
 
 
+def get_env(name, default=""):
+    return os.getenv(name, default).strip()
+
+
+def get_int_env(name, default):
+    raw = get_env(name, str(default))
+
+    try:
+        return int(raw)
+    except ValueError as error:
+        raise ValueError(
+            f"{name} deve ser um número inteiro válido."
+        ) from error
+
+
+def get_float_env(name, default):
+    raw = get_env(name, str(default))
+
+    try:
+        return float(raw)
+    except ValueError as error:
+        raise ValueError(
+            f"{name} deve ser um número válido."
+        ) from error
+
+
 # ============================================================
 # APPLICATION
 # ============================================================
+
+class AgentProgress(Message):
+
+    def __init__(self, event: AgentEvent):
+        super().__init__()
+        self.event = event
+
 
 class TorxApp(App):
 
@@ -110,11 +147,6 @@ class TorxApp(App):
         margin-top: 1;
     }
 
-    #input-area {
-        height: 3;
-        margin-top: 1;
-    }
-
     #prompt {
         border: solid #2563eb;
         background: #111827;
@@ -125,6 +157,8 @@ class TorxApp(App):
     }
     """
 
+    MAX_FILE_LIST_ENTRIES = 50
+
     BINDINGS: ClassVar[list[tuple[str, str, str]]] = [  # type: ignore[assignment]
         ("ctrl+c", "quit", "Sair"),
         ("ctrl+l", "clear_chat", "Limpar"),
@@ -134,37 +168,42 @@ class TorxApp(App):
     def __init__(self):
         super().__init__()
 
-        self.provider = os.getenv(
-            "LLM_PROVIDER", "ollama"
-        ).lower()
+        self.provider = get_env("LLM_PROVIDER", "ollama").lower()
 
         if self.provider != "ollama":
             raise RuntimeError(
                 f"Provedor não suportado: {self.provider}"
             )
 
-        self.model = os.getenv(
-            "LLM_MODEL", "qwen2.5-coder:7b"
-        )
+        self.model = get_env("LLM_MODEL", "qwen2.5-coder:7b")
 
-        self.base_url = os.getenv(
+        if not self.model:
+            raise ValueError(
+                "LLM_MODEL não foi definido no .env."
+            )
+
+        self.base_url = get_env(
             "OLLAMA_BASE_URL",
             "http://localhost:11434"
-        )
+        ).rstrip("/")
 
-        self.max_iterations = int(
-            os.getenv("MAX_ITERATIONS", "10")
-        )
+        if not self.base_url:
+            raise ValueError(
+                "OLLAMA_BASE_URL não foi definido no .env."
+            )
 
-        self.temperature = float(
-            os.getenv("TEMPERATURE", "0.2")
-        )
+        self.max_iterations = get_int_env("MAX_ITERATIONS", 10)
+        self.temperature = get_float_env("TEMPERATURE", 0.2)
 
-        self.system_prompt = (
-            os.getenv("AGENT_SYSTEM_PROMPT", "").strip()
-            or os.getenv("AGENT_SYSTEM_PROMPT_CHABOT", "").strip()
-            or None
-        )
+        if self.max_iterations <= 0:
+            raise ValueError("MAX_ITERATIONS deve ser positivo.")
+
+        if not 0 <= self.temperature <= 2:
+            raise ValueError(
+                "TEMPERATURE deve estar entre 0 e 2."
+            )
+
+        self.system_prompt = get_env("AGENT_SYSTEM_PROMPT") or None
 
         self.workspace = Workspace()
         self.tools = Tools(self.workspace)
@@ -175,10 +214,12 @@ class TorxApp(App):
             tools=self.tools,
             max_iterations=self.max_iterations,
             temperature=self.temperature,
-            system_prompt=self.system_prompt
+            system_prompt=self.system_prompt,
+            on_event=self.on_agent_event
         )
 
         self.busy = False
+        self._ui_thread_id = threading.get_ident()
 
     # ========================================================
     # INTERFACE
@@ -261,6 +302,8 @@ class TorxApp(App):
 
     def on_mount(self):
 
+        self._ui_thread_id = threading.get_ident()
+
         self.write_log(
             "SYSTEM",
             "Torx-Coder inicializado.",
@@ -298,14 +341,14 @@ class TorxApp(App):
 
         log.write(
             Text(
-                f"\n{author} > ",
+                f"\n{sanitize_text(author)} > ",
                 style="bold " + style
             )
         )
 
         log.write(
             Text(
-                str(message),
+                sanitize_text(message),
                 style=style
             )
         )
@@ -318,53 +361,80 @@ class TorxApp(App):
             Text(f"● {message}", style=color)
         )
 
+    def on_agent_event(self, event: AgentEvent):
+
+        if not self.is_running:
+            return
+
+        if threading.get_ident() == self._ui_thread_id:
+            self.log_agent_event(event)
+            return
+
+        try:
+            # Executa o evento na thread da UI antes que a thread do agente
+            # continue, preservando a ordem dos logs e do status.
+            self.call_from_thread(self.log_agent_event, event)
+        except RuntimeError:
+            self.post_message(AgentProgress(event))
+
+    def on_agent_progress(self, message: AgentProgress):
+
+        self.log_agent_event(message.event)
+
+    def log_agent_event(self, event: AgentEvent):
+
+        styles = {
+            "thinking": ("TORX", "dim cyan"),
+            "assistant": ("TORX", "white"),
+            "tool_start": ("TOOL", "bold yellow"),
+            "tool_end": ("OK", "green"),
+            "tool_error": ("ERRO", "bold red"),
+            "warning": ("AVISO", "yellow"),
+            "error": ("ERRO", "bold red"),
+            "final": ("TORX", "bold green"),
+        }
+
+        author, style = styles.get(event.kind, ("TORX", "white"))
+
+        self.write_log(author, event.message, style)
+
+        if event.kind == "thinking":
+            self.set_status("TORX IS THINKING...", "yellow")
+        elif event.kind == "tool_start":
+            self.set_status("TORX IS WORKING...", "cyan")
+        elif event.kind in ("tool_end", "tool_error"):
+            self.set_status("TORX IS THINKING...", "yellow")
+        elif event.kind == "error":
+            self.set_status("ERROR", "red")
+
     # ========================================================
     # FILE EXPLORER
     # ========================================================
 
-    def refresh_file_list(self):
-
-        root = Path(self.workspace.root)
-
-        ignored = {
-            ".git",
-            ".venv",
-            "venv",
-            "__pycache__",
-            "node_modules"
-        }
-
-        files = []
+    def format_file_list(self):
 
         try:
+            files = self.workspace.list_files()
+        except OSError as error:
+            return f"Erro ao listar arquivos: {error}"
 
-            for path in root.rglob("*"):
+        if not files:
+            return "Nenhum arquivo encontrado."
 
-                if any(part in ignored for part in path.parts):
-                    continue
+        limit = self.MAX_FILE_LIST_ENTRIES
+        visible = [f"📄 {name}" for name in files[:limit]]
+        remaining = len(files) - len(visible)
 
-                if path.is_file():
+        if remaining > 0:
+            visible.append(f"... e {remaining} outros arquivos")
 
-                    relative = path.relative_to(root)
+        return "\n".join(visible)
 
-                    files.append(
-                        ("📄 " if path.is_file() else "📁 ")
-                        + str(relative)
-                    )
+    def refresh_file_list(self):
 
-                if len(files) >= 50:
-                    break
-
-            if not files:
-                result = "Nenhum arquivo encontrado."
-
-            else:
-                result = "\n".join(files)
-
-        except Exception as error:  # noqa: BLE001 - handler de UI: exibe erro inesperado ao usuário
-            result = f"Erro ao listar arquivos: {error}"
-
-        self.query_one("#file-list", Static).update(result)
+        self.query_one("#file-list", Static).update(
+            self.format_file_list()
+        )
 
     # ========================================================
     # INPUT HANDLER
@@ -496,13 +566,14 @@ class TorxApp(App):
 
             self.busy = False
 
-            input_widget = self.query_one(
-                "#prompt",
-                Input
-            )
+            if self.is_running:
+                input_widget = self.query_one(
+                    "#prompt",
+                    Input
+                )
 
-            input_widget.disabled = False
-            input_widget.focus()
+                input_widget.disabled = False
+                input_widget.focus()
 
     # ========================================================
     # ACTIONS
@@ -510,7 +581,15 @@ class TorxApp(App):
 
     def action_clear_chat(self):
 
-        self.agent.messages = self.agent.messages[:1]
+        if self.busy:
+            self.write_log(
+                "SYSTEM",
+                "Aguarde a tarefa atual terminar antes de limpar a conversa.",
+                "yellow"
+            )
+            return
+
+        self.agent.reset()
 
         self.query_one("#chat-log", RichLog).clear()
 
@@ -539,7 +618,15 @@ class TorxApp(App):
 
 def main():
 
-    app = TorxApp()
+    try:
+        app = TorxApp()
+    except (RuntimeError, ValueError) as error:
+        print(
+            f"[TORX] Erro de configuração: {error}",
+            file=sys.stderr
+        )
+        raise SystemExit(1) from error
+
     app.run()
 
 

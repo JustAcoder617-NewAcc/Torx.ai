@@ -1,11 +1,13 @@
-
-from pathlib import Path, PureWindowsPath
 import os
+import secrets
+import stat
+from pathlib import Path, PureWindowsPath
+from typing import ClassVar
 
 
 class Workspace:
 
-    EXCLUDED = {
+    EXCLUDED: ClassVar[set[str]] = {
         ".git",
         ".venv",
         "venv",
@@ -15,7 +17,7 @@ class Workspace:
         ".vscode",
     }
 
-    SENSITIVE_FILES = {
+    SENSITIVE_FILES: ClassVar[set[str]] = {
         ".env",
         ".env.local",
         ".env.production",
@@ -28,15 +30,16 @@ class Workspace:
     MAX_WRITE_SIZE = 5 * 1024 * 1024
     MAX_LIST_FILES = 5000
 
-    def __init__(self):
-        self.root = Path.cwd().resolve()
+    def __init__(self, root=None):
+        if root is None:
+            self.root = Path.cwd().resolve()
+        else:
+            self.root = Path(root).resolve()
 
         if not self.root.is_dir():
             raise RuntimeError("Workspace inválido.")
 
-        print(f"[WORKSPACE] {self.root}")
-
-    def _is_sensitive(self, path):
+    def is_sensitive(self, path):
         name = path.name.lower()
 
         if name in self.SENSITIVE_FILES:
@@ -45,12 +48,10 @@ class Workspace:
         if name.startswith(".env.") and name != ".env.example":
             return True
 
-        if path.suffix.lower() in {
-            ".pem", ".key", ".p12", ".pfx"
-        }:
-            return True
+        return path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}
 
-        return False
+    def _is_sensitive(self, path):
+        return self.is_sensitive(path)
 
     def resolve(self, path):
 
@@ -92,17 +93,16 @@ class Workspace:
         if not target.is_relative_to(self.root):
             raise PermissionError("Caminho fora do workspace.")
 
-        if self._is_sensitive(target):
+        if self.is_sensitive(target):
             raise PermissionError("Arquivo sensível protegido.")
 
         return target
 
-    def read(self, path):
-
+    def read_text(self, path):
         target = self.resolve(path)
 
         if not target.is_file():
-            return "Arquivo não encontrado."
+            raise FileNotFoundError(path)
 
         if target.stat().st_size > self.MAX_READ_SIZE:
             raise ValueError("Arquivo excede o limite de leitura.")
@@ -114,8 +114,15 @@ class Workspace:
 
         try:
             return content.decode("utf-8")
-        except UnicodeDecodeError:
-            raise ValueError("Arquivo não é UTF-8 válido.")
+        except UnicodeDecodeError as error:
+            raise ValueError("Arquivo não é UTF-8 válido.") from error
+
+    def read(self, path):
+
+        try:
+            return self.read_text(path)
+        except FileNotFoundError:
+            return "Erro: arquivo não encontrado."
 
     def write(self, path, content):
 
@@ -127,21 +134,89 @@ class Workspace:
 
         target = self.resolve(path)
 
-        # Cria os diretórios necessários.
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        # Valida novamente depois de criar os diretórios.
         target = self.resolve(path)
 
         if target.exists() and not target.is_file():
             raise PermissionError("O destino não é um arquivo.")
 
-        target.write_text(
-            content,
-            encoding="utf-8"
+        existing_mode = None
+
+        if target.exists():
+            existing_mode = stat.S_IMODE(target.stat().st_mode) & 0o777
+
+        temp_path = target.parent / (
+            f".{target.name}.{secrets.token_hex(8)}.tmp"
         )
 
+        try:
+            handle = os.open(
+                temp_path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o666
+            )
+
+            with os.fdopen(handle, "w", encoding="utf-8") as temp_file:
+                temp_file.write(content)
+
+            if existing_mode is not None:
+                os.chmod(temp_path, existing_mode)
+
+            os.replace(temp_path, target)
+        except OSError:
+            temp_path.unlink(missing_ok=True)
+            raise
+
         return f"Arquivo salvo: {path}"
+
+    def edit(self, path, old_string, new_string, replace_all=False):
+
+        if not isinstance(old_string, str) or not old_string:
+            raise ValueError(
+                "O trecho antigo precisa ser um texto não vazio."
+            )
+
+        if not isinstance(new_string, str):
+            raise TypeError("O novo trecho precisa ser texto.")
+
+        if not isinstance(replace_all, bool):
+            raise TypeError("replace_all precisa ser booleano.")
+
+        if old_string == new_string:
+            raise ValueError(
+                "O trecho antigo e o novo são iguais; nada a alterar."
+            )
+
+        try:
+            content = self.read_text(path)
+        except FileNotFoundError:
+            return "Erro: arquivo não encontrado."
+
+        occurrences = content.count(old_string)
+
+        if occurrences == 0:
+            raise ValueError("Trecho não encontrado no arquivo.")
+
+        if occurrences > 1 and not replace_all:
+            raise ValueError(
+                f"O trecho aparece {occurrences} vezes no arquivo; "
+                "forneça mais contexto ou use replace_all=true."
+            )
+
+        if replace_all:
+            updated = content.replace(old_string, new_string)
+            replacements = occurrences
+        else:
+            updated = content.replace(old_string, new_string, 1)
+            replacements = 1
+
+        self.write(path, updated)
+
+        return (
+            f"Arquivo editado: {path} "
+            f"({replacements} substituição(ões))"
+        )
 
     def list_files(self):
 
@@ -168,7 +243,7 @@ class Workspace:
                 if target.is_symlink():
                     continue
 
-                if self._is_sensitive(target):
+                if self.is_sensitive(target):
                     continue
 
                 relative = target.relative_to(self.root)
@@ -176,7 +251,7 @@ class Workspace:
                 files.append(str(relative))
 
                 if len(files) >= self.MAX_LIST_FILES:
-                    return files
+                    return sorted(files)
 
         return sorted(files)
 
@@ -185,7 +260,7 @@ class Workspace:
         target = self.resolve(path)
 
         if not target.is_file():
-            return "Arquivo não encontrado."
+            return "Erro: arquivo não encontrado."
 
         target.unlink()
 

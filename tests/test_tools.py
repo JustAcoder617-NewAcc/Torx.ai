@@ -1,57 +1,212 @@
-import pytest
 from tools import Tools
 
 
 def test_execute_unknown_tool(ws):
-    workspace = ws
-    workspace.root = ws.root
-    tools = Tools(workspace)
-    assert tools.execute("nao_existe", {}) == "Ferramenta desconhecida."
-
-
-def test_run_python_missing_file(ws):
     tools = Tools(ws)
-    result = tools.run_python("nao_existe.py")
-    assert result == "Somente arquivos Python existentes podem ser executados."
+    assert tools.execute("nao_existe", {}) == "Erro: ferramenta desconhecida: nao_existe"
 
 
-def test_run_python_rejects_non_python(ws):
+def test_run_python_is_disabled(ws):
+    tools = Tools(ws)
+    result = tools.execute("run_python", {"path": "qualquer.py"})
+    assert "desativada" in result
+
+
+def test_execute_rejects_invalid_args(ws):
+    tools = Tools(ws)
+    assert tools.execute("list_files", "invalido") == "Erro: argumentos inválidos."
+
+
+def test_edit_file_replaces_unique_snippet(ws):
+    ws.write("app.py", "valor = 1\nprint(valor)\n")
+    tools = Tools(ws)
+
+    result = tools.execute(
+        "edit_file",
+        {
+            "path": "app.py",
+            "old_string": "valor = 1",
+            "new_string": "valor = 2",
+        },
+    )
+
+    assert result == "Arquivo editado: app.py (1 substituição(ões))"
+    assert ws.read("app.py") == "valor = 2\nprint(valor)\n"
+
+
+def test_edit_file_requires_unique_snippet(ws):
+    ws.write("app.py", "x = 1\nx = 1\n")
+    tools = Tools(ws)
+
+    result = tools.execute(
+        "edit_file",
+        {
+            "path": "app.py",
+            "old_string": "x = 1",
+            "new_string": "x = 2",
+        },
+    )
+
+    assert result.startswith("Erro: ferramenta edit_file:")
+    assert "2 vezes" in result
+    assert ws.read("app.py") == "x = 1\nx = 1\n"
+
+
+def test_edit_file_replace_all(ws):
+    ws.write("app.py", "x = 1\nx = 1\n")
+    tools = Tools(ws)
+
+    result = tools.execute(
+        "edit_file",
+        {
+            "path": "app.py",
+            "old_string": "x = 1",
+            "new_string": "x = 2",
+            "replace_all": True,
+        },
+    )
+
+    assert "2 substituição(ões)" in result
+    assert ws.read("app.py") == "x = 2\nx = 2\n"
+
+
+def test_edit_file_missing_snippet(ws):
+    ws.write("app.py", "x = 1\n")
+    tools = Tools(ws)
+
+    result = tools.execute(
+        "edit_file",
+        {
+            "path": "app.py",
+            "old_string": "inexistente",
+            "new_string": "y = 2",
+        },
+    )
+
+    assert "Trecho não encontrado" in result
+
+
+def test_edit_file_validates_arguments(ws):
+    ws.write("app.py", "x = 1\n")
+    tools = Tools(ws)
+
+    result = tools.execute(
+        "edit_file",
+        {"path": "app.py", "old_string": "", "new_string": "x = 2"},
+    )
+    assert "old_string" in result
+
+    result = tools.execute(
+        "edit_file",
+        {"path": "app.py", "old_string": "x = 1", "new_string": 2},
+    )
+    assert "new_string" in result
+
+    result = tools.execute(
+        "edit_file",
+        {
+            "path": "app.py",
+            "old_string": "x = 1",
+            "new_string": "x = 2",
+            "replace_all": "sim",
+        },
+    )
+    assert "replace_all" in result
+
+
+def test_write_file_requires_text_content(ws):
+    tools = Tools(ws)
+    result = tools.execute("write_file", {"path": "a.py", "content": 123})
+    assert "conteúdo precisa ser texto" in result
+
+
+def test_check_python_accepts_valid_file(ws):
+    ws.write("ok.py", "def soma(a, b):\n    return a + b\n")
+    tools = Tools(ws)
+
+    assert tools.execute("check_python", {"path": "ok.py"}) == "Sintaxe válida: ok.py"
+
+
+def test_check_python_reports_syntax_error(ws):
+    ws.write("quebrado.py", "def soma(a, b):\n    return a +\n")
+    tools = Tools(ws)
+
+    result = tools.execute("check_python", {"path": "quebrado.py"})
+    assert result.startswith("Erro: sintaxe inválida:")
+    assert "Linha:" in result
+
+
+def test_check_python_missing_file(ws):
+    tools = Tools(ws)
+    assert tools.execute("check_python", {"path": "nao_existe.py"}) == (
+        "Erro: arquivo não encontrado."
+    )
+
+
+def test_check_python_rejects_non_python(ws):
     ws.write("dados.txt", "conteudo")
     tools = Tools(ws)
-    result = tools.run_python("dados.txt")
-    assert result == "Somente arquivos Python existentes podem ser executados."
+
+    result = tools.execute("check_python", {"path": "dados.txt"})
+    assert "Somente arquivos Python (.py)" in result
 
 
-def test_run_python_executes_valid_file(ws):
-    ws.write("saudacao.py", "print('olá mundo')\n")
+def test_search_content_normalizes_extensions(ws):
+    ws.write("app.py", "needle = 1\n")
+    ws.write("notas.txt", "needle em texto\n")
     tools = Tools(ws)
-    result = tools.run_python("saudacao.py")
-    assert "SAÍDA:" in result
-    assert "olá mundo" in result
-    assert "EXIT CODE: 0" in result
+
+    result = tools.execute(
+        "search_content",
+        {"query": "needle", "extensions": ["py"]},
+    )
+
+    assert "app.py:1" in result
+    assert "notas.txt" not in result
 
 
-def test_run_python_captures_errors(ws):
-    ws.write("erro.py", "raise ValueError('boom')\n")
+def test_search_content_rejects_invalid_extensions(ws):
     tools = Tools(ws)
-    result = tools.run_python("erro.py")
-    assert "ERROS:" in result
-    assert "ValueError" in result
-    assert "EXIT CODE: 1" in result
+    result = tools.execute(
+        "search_content",
+        {"query": "needle", "extensions": "py"},
+    )
+    assert "extensions precisa ser uma lista" in result
 
 
-def test_run_python_rejects_path_traversal(ws):
+def test_check_python_reports_syntax_when_content_starts_with_error_prefix(ws):
+    ws.write("quebrado.py", "Erro: isso não é Python válido\n")
     tools = Tools(ws)
-    with pytest.raises(PermissionError):
-        tools.run_python("../fora.py")
+
+    result = tools.execute("check_python", {"path": "quebrado.py"})
+
+    assert result.startswith("Erro: sintaxe inválida:")
 
 
-def test_run_python_is_confined_to_workspace_root(ws, tmp_path):
-    outside = tmp_path.parent / "outside_workspace.py"
-    outside.write_text("print('vazou')\n")
-    try:
-        tools = Tools(ws)
-        with pytest.raises(PermissionError):
-            tools.run_python(str(outside))
-    finally:
-        outside.unlink(missing_ok=True)
+def test_search_content_finds_file_starting_with_error_prefix(ws):
+    ws.write("notas.txt", "Erro: agulha especial\n")
+    tools = Tools(ws)
+
+    result = tools.execute("search_content", {"query": "agulha"})
+
+    assert "notas.txt:1" in result
+
+
+def test_search_content_rejects_blank_query(ws):
+    tools = Tools(ws)
+
+    result = tools.execute("search_content", {"query": "   "})
+
+    assert "obrigatório" in result
+
+
+def test_search_content_normalizes_extension_case_and_spaces(ws):
+    ws.write("app.py", "needle = 1\n")
+    tools = Tools(ws)
+
+    result = tools.execute(
+        "search_content",
+        {"query": "needle", "extensions": [" PY "]},
+    )
+
+    assert "app.py:1" in result

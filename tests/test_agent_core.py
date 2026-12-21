@@ -1,17 +1,37 @@
 from unittest.mock import patch
 
+import pytest
 import requests
 from core import AgentCore
 
 
-def make_agent(tools=None):
+def make_agent(tools=None, **kwargs):
+    max_iterations = kwargs.pop("max_iterations", 2)
     return AgentCore(
         model="qwen2.5",
         base_url="http://localhost:11434",
         tools=tools,
-        max_iterations=2,
+        max_iterations=max_iterations,
         temperature=0.2,
+        **kwargs,
     )
+
+
+def mock_response(payload, status_code=200):
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = payload.encode("utf-8") if isinstance(payload, str) else payload
+    return response
+
+
+class FakeTools:
+    def __init__(self, result="resultado"):
+        self.result = result
+        self.calls = []
+
+    def execute(self, tool_name, arguments):
+        self.calls.append((tool_name, arguments))
+        return self.result
 
 
 def test_agent_core_attributes():
@@ -31,19 +51,22 @@ def test_tool_definitions():
         "list_files",
         "read_file",
         "write_file",
+        "edit_file",
         "delete_file",
-        "run_python",
+        "search_files",
+        "search_content",
+        "list_directory",
+        "inspect_file",
+        "check_python",
     ]
+    assert "run_python" not in names
 
 
 @patch.object(requests, "post")
 def test_request_model_posts_and_returns(mock_post):
-    mock_response = requests.Response()
-    mock_response.status_code = 200
-    mock_response._content = (
-        b'{"message": {"role": "assistant", "content": "Resposta do modelo"}}'
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": "Resposta do modelo"}}'
     )
-    mock_post.return_value = mock_response
 
     agent = make_agent()
     message = agent.request_model()
@@ -57,31 +80,349 @@ def test_request_model_posts_and_returns(mock_post):
 
 
 @patch.object(requests, "post")
-def test_chat_returns_answer_without_tool_calls(mock_post):
-    mock_response = requests.Response()
-    mock_response.status_code = 200
-    mock_response._content = (
-        b'{"message": {"role": "assistant", "content": "Tudo pronto."}}'
-    )
-    mock_post.return_value = mock_response
+def test_request_model_raises_on_http_error(mock_post):
+    mock_post.return_value = mock_response("modelo nao encontrado", status_code=404)
 
     agent = make_agent()
+
+    with pytest.raises(RuntimeError, match="Erro HTTP 404"):
+        agent.request_model()
+
+
+@patch.object(requests, "post")
+def test_request_model_raises_on_invalid_payload(mock_post):
+    mock_post.return_value = mock_response('{"status": "ok"}')
+
+    agent = make_agent()
+
+    with pytest.raises(RuntimeError, match="Resposta inválida"):
+        agent.request_model()
+
+
+@patch.object(requests, "post")
+def test_request_model_wraps_connection_error(mock_post):
+    mock_post.side_effect = requests.ConnectionError("recusada")
+
+    agent = make_agent()
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.request_model()
+
+
+@patch.object(requests, "post")
+def test_chat_prints_progress_to_terminal(mock_post, capsys):
+    tools = FakeTools(result="a.py")
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "list_files", "arguments": {}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Pronto."}}'
+        ),
+    ]
+
+    agent = make_agent(tools=tools)
+    answer = agent.chat("liste arquivos")
+
+    output = capsys.readouterr().out
+    assert answer == "Pronto."
+    assert "[TORX] Iteração 1/2" in output
+    assert "[TOOL] list_files()" in output
+    assert "[OK] list_files -> a.py" in output
+    assert "[TORX] Tarefa finalizada." in output
+
+
+@patch.object(requests, "post")
+def test_chat_returns_answer_without_tool_calls(mock_post):
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": "Tudo pronto."}}'
+    )
+
+    events = []
+    agent = make_agent(on_event=events.append)
     answer = agent.chat("Olá")
 
     assert answer == "Tudo pronto."
     assert agent.messages[-1]["role"] == "assistant"
+    assert [event.kind for event in events] == ["thinking", "final"]
 
 
 @patch.object(requests, "post")
 def test_chat_respects_max_iterations(mock_post):
-    mock_response = requests.Response()
-    mock_response.status_code = 200
-    mock_response._content = (
-        b'{"message": {"role": "assistant", '
-        b'"tool_calls": [{"function": {"name": "run_python", "arguments": {}}}]}}'
+    tools = FakeTools(result="lista")
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": "", '
+        '"tool_calls": [{"function": {"name": "list_files", "arguments": {}}}]}}'
     )
-    mock_post.return_value = mock_response
+
+    events = []
+    agent = make_agent(tools=tools, on_event=events.append)
+    answer = agent.chat("lista sempre")
+    assert "Limite de iterações atingido" in answer
+    assert len(tools.calls) == 2
+    assert events[-1].kind == "warning"
+
+
+@patch.object(requests, "post")
+def test_chat_runs_tool_and_feeds_result_back(mock_post):
+    tools = FakeTools(result="Arquivo salvo: app.py")
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "write_file", '
+            '"arguments": "{\\"path\\": \\"app.py\\", \\"content\\": \\"x = 1\\"}"}}'
+            "]}}"
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Arquivo criado."}}'
+        ),
+    ]
+
+    events = []
+    agent = make_agent(tools=tools, on_event=events.append)
+    answer = agent.chat("crie app.py")
+
+    assert answer == "Arquivo criado."
+    assert tools.calls == [("write_file", {"path": "app.py", "content": "x = 1"})]
+    assert [m["role"] for m in agent.messages] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    tool_message = agent.messages[3]
+    assert tool_message["tool_name"] == "write_file"
+    assert tool_message["content"] == "Arquivo salvo: app.py"
+    kinds = [event.kind for event in events]
+    assert "tool_start" in kinds
+    assert "tool_end" in kinds
+    assert "final" in kinds
+
+
+@patch.object(requests, "post")
+def test_chat_reports_invalid_arguments_to_model(mock_post):
+    tools = FakeTools()
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "read_file", "arguments": "{invalido"}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Corrigido."}}'
+        ),
+    ]
+
+    events = []
+    agent = make_agent(tools=tools, on_event=events.append)
+    answer = agent.chat("leia app.py")
+
+    assert answer == "Corrigido."
+    assert tools.calls == []
+    assert any(
+        event.kind == "tool_error" and "JSON inválido" in event.message
+        for event in events
+    )
+    tool_message = agent.messages[3]
+    assert tool_message["role"] == "tool"
+    assert "JSON inválido" in tool_message["content"]
+
+
+@patch.object(requests, "post")
+def test_chat_reports_unknown_tool_to_model(mock_post):
+    tools = FakeTools()
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "ferramenta_invalida", "arguments": {}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Ok."}}'
+        ),
+    ]
+
+    events = []
+    agent = make_agent(tools=tools, on_event=events.append)
+    answer = agent.chat("faça algo")
+
+    assert answer == "Ok."
+    assert tools.calls == []
+    assert any(
+        event.kind == "tool_error" and "desconhecida" in event.message
+        for event in events
+    )
+
+
+@patch.object(requests, "post")
+def test_chat_truncates_large_tool_results(mock_post):
+    tools = FakeTools(result="x" * 100)
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "read_file", '
+            '"arguments": {"path": "big.py"}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Fim."}}'
+        ),
+    ]
+
+    agent = make_agent(tools=tools)
+    agent.MAX_TOOL_RESULT_CHARS = 10
+    agent.chat("leia big.py")
+
+    tool_message = agent.messages[3]
+    assert tool_message["content"].startswith("x" * 10)
+    assert "Resultado truncado" in tool_message["content"]
+
+
+@patch.object(requests, "post")
+def test_chat_reports_tool_exception(mock_post):
+    class BrokenTools:
+        def execute(self, tool_name, arguments):
+            raise OSError("falhou")
+
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "list_files", "arguments": {}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Fim."}}'
+        ),
+    ]
+
+    events = []
+    agent = make_agent(tools=BrokenTools(), on_event=events.append)
+    answer = agent.chat("liste")
+
+    assert answer == "Fim."
+    assert any(
+        event.kind == "tool_error" and "falhou" in event.message
+        for event in events
+    )
+
+
+def test_chat_ignores_callback_errors(capsys):
+    def raise_error(event):
+        raise ValueError("callback quebrado")
+
+    agent = make_agent(on_event=raise_error)
+
+    with patch.object(requests, "post") as mock_post:
+        mock_post.return_value = mock_response(
+            '{"message": {"role": "assistant", "content": "Ok."}}'
+        )
+        assert agent.chat("oi") == "Ok."
+
+    assert "callback quebrado" in capsys.readouterr().err
+
+
+@patch.object(requests, "post")
+def test_chat_sanitizes_control_characters_in_progress(mock_post):
+    tools = FakeTools(result="resultado \x1b[31mvermelho\x07")
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", '
+            '"content": "vou ler \\u001b[31m", "tool_calls": ['
+            '{"function": {"name": "list_files", "arguments": {}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Fim."}}'
+        ),
+    ]
+
+    events = []
+    agent = make_agent(tools=tools, on_event=events.append)
+    answer = agent.chat("liste")
+
+    assert answer == "Fim."
+    assert all("\x1b" not in event.message for event in events)
+    assert all("\x07" not in event.message for event in events)
+
+
+def test_emit_prints_sanitized_message_without_callback(capsys):
+    agent = make_agent()
+    agent.emit("assistant", "hello\x1b[31mWORLD\x07")
+
+    output = capsys.readouterr().out
+    assert output == "[TORX] hello[31mWORLD\n"
+
+
+@patch.object(requests, "post")
+def test_chat_prints_sanitized_output(mock_post, capsys):
+    tools = FakeTools(result="ok \x1b[31m")
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "list_files", "arguments": {}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Fim."}}'
+        ),
+    ]
+
+    agent = make_agent(tools=tools)
+    agent.chat("liste")
+
+    output = capsys.readouterr().out
+    assert "\x1b" not in output
+
+
+def test_error_result_requires_error_prefix():
+    assert AgentCore._is_error_result("Erro: falha")
+    assert AgentCore._is_error_result("  erro: minusculo")
+    assert not AgentCore._is_error_result("Erro de leitura no arquivo")
+    assert not AgentCore._is_error_result("conteudo normal")
+
+
+def test_reset_keeps_only_system_message():
+    agent = make_agent()
+    agent.messages.append({"role": "user", "content": "oi"})
+    agent.reset()
+    assert len(agent.messages) == 1
+    assert agent.messages[0]["role"] == "system"
+
+
+@patch.object(requests, "post")
+def test_request_model_reports_timeout(mock_post):
+    mock_post.side_effect = requests.Timeout("lento")
+
+    with pytest.raises(RuntimeError, match="Tempo limite excedido"):
+        make_agent().request_model()
+
+
+@patch.object(requests, "post")
+def test_request_model_reports_api_error_payload(mock_post):
+    mock_post.return_value = mock_response(
+        '{"error": "model requires more memory"}'
+    )
+
+    with pytest.raises(RuntimeError, match="model requires more memory"):
+        make_agent().request_model()
+
+
+@patch.object(requests, "post")
+def test_chat_normalizes_non_string_content(mock_post):
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": 123}}'
+    )
 
     agent = make_agent()
-    answer = agent.chat("executa algo")
-    assert "Limite de iterações atingido" in answer
+    answer = agent.chat("oi")
+
+    assert answer == "123"
+    assert agent.messages[-1]["content"] == "123"
+
+
+def test_summarize_arguments_truncates_non_string_values():
+    agent = make_agent()
+
+    summary = agent._summarize_arguments(
+        "write_file",
+        {"path": "app.py", "payload": ["x"] * 200},
+    )
+
+    assert len(summary) < 200
+    assert summary.startswith("write_file(")

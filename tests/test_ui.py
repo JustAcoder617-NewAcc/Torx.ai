@@ -1,0 +1,172 @@
+import asyncio
+
+import pytest
+from textual.widgets import Input
+
+from Torx_Coder.core import AgentEvent
+from Torx_Coder.torx_coder import TorxApp
+
+
+def test_clear_chat_is_blocked_while_busy(monkeypatch):
+    app = TorxApp()
+    app.busy = True
+    app.agent.messages.append({"role": "user", "content": "tarefa em andamento"})
+
+    logs = []
+    monkeypatch.setattr(
+        app,
+        "write_log",
+        lambda author, message, style="white": logs.append((author, message)),
+    )
+
+    app.action_clear_chat()
+
+    assert len(app.agent.messages) == 2
+    assert any("Aguarde" in message for _, message in logs)
+
+
+def test_agent_event_is_ignored_when_app_is_not_running():
+    app = TorxApp()
+    app.on_agent_event(AgentEvent(kind="tool_start", message="list_files()"))
+    assert not app.is_running
+
+
+def test_log_agent_event_formats_event_and_updates_status(monkeypatch):
+    app = TorxApp()
+    logs = []
+    statuses = []
+
+    monkeypatch.setattr(
+        app,
+        "write_log",
+        lambda author, message, style="white": logs.append((author, message, style)),
+    )
+    monkeypatch.setattr(
+        app,
+        "set_status",
+        lambda message, color="green": statuses.append((message, color)),
+    )
+
+    app.log_agent_event(AgentEvent(kind="tool_start", message="list_files()"))
+
+    assert logs == [("TOOL", "list_files()", "bold yellow")]
+    assert statuses == [("TORX IS WORKING...", "cyan")]
+
+
+def test_system_prompt_does_not_fall_back_to_chatbot_prompt(monkeypatch):
+    monkeypatch.delenv("AGENT_SYSTEM_PROMPT", raising=False)
+    monkeypatch.setenv("AGENT_SYSTEM_PROMPT_CHABOT", "prompt de chatbot")
+
+    app = TorxApp()
+
+    assert app.system_prompt is None
+
+
+def test_system_prompt_reads_agent_system_prompt(monkeypatch):
+    monkeypatch.setenv("AGENT_SYSTEM_PROMPT", "  prompt do agente  ")
+
+    app = TorxApp()
+
+    assert app.system_prompt == "prompt do agente"
+
+
+def test_invalid_temperature_raises_friendly_error(monkeypatch):
+    monkeypatch.setenv("TEMPERATURE", "abc")
+
+    with pytest.raises(ValueError, match="TEMPERATURE"):
+        TorxApp()
+
+
+def test_out_of_range_temperature_is_rejected(monkeypatch):
+    monkeypatch.setenv("TEMPERATURE", "3")
+
+    with pytest.raises(ValueError, match="entre 0 e 2"):
+        TorxApp()
+
+
+def test_format_file_list_hides_sensitive_files_and_ignores_ancestors(
+    tmp_path, monkeypatch
+):
+    project = tmp_path / "venv" / "projeto"
+    project.mkdir(parents=True)
+    (project / "app.py").write_text("x = 1\n")
+    (project / ".env").write_text("SECRET=1\n")
+    (project / "sub").mkdir()
+    (project / "sub" / "mod.py").write_text("y = 1\n")
+    monkeypatch.chdir(project)
+
+    app = TorxApp()
+    listing = app.format_file_list()
+
+    assert "app.py" in listing
+    assert "sub/mod.py" in listing
+    assert ".env" not in listing
+
+
+def test_format_file_list_reports_truncation(tmp_path, monkeypatch):
+    project = tmp_path / "projeto"
+    project.mkdir()
+    for name in ("a.py", "b.py", "c.py"):
+        (project / name).write_text("")
+    monkeypatch.chdir(project)
+
+    app = TorxApp()
+    monkeypatch.setattr(app, "MAX_FILE_LIST_ENTRIES", 2)
+
+    listing = app.format_file_list()
+
+    assert "... e 1 outros arquivos" in listing
+
+
+def test_agent_events_keep_order_and_final_status(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = TorxApp()
+    logs = []
+    statuses = []
+
+    monkeypatch.setattr(
+        app,
+        "write_log",
+        lambda author, message, style="white": logs.append((author, message)),
+    )
+    monkeypatch.setattr(
+        app,
+        "set_status",
+        lambda message, color="green": statuses.append(message),
+    )
+
+    def fake_chat(prompt):
+        on_event = app.agent.on_event
+        on_event(AgentEvent(kind="thinking", message="Iteração 1/2"))
+        on_event(AgentEvent(kind="tool_end", message="list_files -> a.py"))
+        return "Resposta final"
+
+    app.agent.chat = fake_chat
+
+    async def scenario():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            logs.clear()
+            statuses.clear()
+
+            prompt = app.query_one("#prompt", Input)
+            prompt.value = "oi"
+            await pilot.press("enter")
+
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                if not app.busy and any(
+                    message == "Resposta final" for _, message in logs
+                ):
+                    break
+
+            await asyncio.sleep(0.02)
+
+    asyncio.run(scenario())
+
+    messages = [message for _, message in logs]
+
+    assert messages.index("Iteração 1/2") < messages.index(
+        "list_files -> a.py"
+    ) < messages.index("Resposta final")
+    assert statuses[-1] == "TASK COMPLETED"

@@ -5,15 +5,16 @@ Sistema de ferramentas do Torx-Coder.
 As ferramentas permitem:
 - Listar arquivos.
 - Ler arquivos.
-- Criar e modificar arquivos.
-- Excluir arquivos.
+- Criar, editar e excluir arquivos.
 - Buscar arquivos por nome.
 - Buscar conteúdo dentro dos arquivos.
-- Inspecionar diretórios.
+- Inspecionar diretórios e arquivos.
+- Verificar a sintaxe de arquivos Python.
 
 Todas as operações de arquivos passam pelo Workspace.
 """
 
+import warnings
 from pathlib import Path
 
 
@@ -42,6 +43,9 @@ class Tools:
             elif tool == "write_file":
                 return self.write_file(args)
 
+            elif tool == "edit_file":
+                return self.edit_file(args)
+
             elif tool == "delete_file":
                 return self.delete_file(args)
 
@@ -57,9 +61,12 @@ class Tools:
             elif tool == "inspect_file":
                 return self.inspect_file(args)
 
+            elif tool == "check_python":
+                return self.check_python(args)
+
             elif tool == "run_python":
                 return (
-                    "Execução Python desativada. "
+                    "Erro: execução Python desativada. "
                     "É necessário implementar um sandbox "
                     "antes de habilitar esta ferramenta."
                 )
@@ -67,7 +74,7 @@ class Tools:
             return f"Erro: ferramenta desconhecida: {tool}"
 
         except (ValueError, TypeError, PermissionError, OSError) as error:
-            return f"Erro na ferramenta {tool}: {error}"
+            return f"Erro: ferramenta {tool}: {error}"
 
     # ========================================================
     # VALIDAÇÃO
@@ -116,9 +123,83 @@ class Tools:
         content = args.get("content")
 
         if not isinstance(content, str):
-            raise ValueError("O conteúdo precisa ser texto.")
+            raise TypeError("O conteúdo precisa ser texto.")
 
         return self.workspace.write(path, content)
+
+    # ========================================================
+    # EDITAR ARQUIVO
+    # ========================================================
+
+    def edit_file(self, args):
+
+        path = self.get_path(args)
+        old_string = args.get("old_string")
+        new_string = args.get("new_string")
+        replace_all = args.get("replace_all", False)
+
+        if not isinstance(old_string, str) or not old_string:
+            raise ValueError(
+                "O argumento old_string é obrigatório e não pode ser vazio."
+            )
+
+        if not isinstance(new_string, str):
+            raise TypeError("O argumento new_string precisa ser texto.")
+
+        if not isinstance(replace_all, bool):
+            raise TypeError("O argumento replace_all precisa ser booleano.")
+
+        return self.workspace.edit(
+            path,
+            old_string,
+            new_string,
+            replace_all
+        )
+
+    # ========================================================
+    # VERIFICAR SINTAXE PYTHON
+    # ========================================================
+
+    def check_python(self, args):
+
+        path = self.get_path(args)
+        target = self.workspace.resolve(path)
+
+        if not target.is_file():
+            return "Erro: arquivo não encontrado."
+
+        if target.suffix.lower() != ".py":
+            raise ValueError(
+                "Somente arquivos Python (.py) podem ser verificados."
+            )
+
+        try:
+            content = self.workspace.read_text(path)
+        except FileNotFoundError:
+            return "Erro: arquivo não encontrado."
+
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                compile(content, path, "exec")
+        except (SyntaxError, ValueError) as error:
+            if isinstance(error, SyntaxError):
+                parts = [f"Erro: sintaxe inválida: {error.msg}"]
+
+                if error.lineno is not None:
+                    parts.append(f"Linha: {error.lineno}")
+
+                if error.offset is not None:
+                    parts.append(f"Coluna: {error.offset}")
+
+                if error.text:
+                    parts.append(f"Trecho: {error.text.strip()}")
+
+                return "\n".join(parts)
+
+            return f"Erro: sintaxe inválida: {error}"
+
+        return f"Sintaxe válida: {path}"
 
     # ========================================================
     # EXCLUIR ARQUIVO
@@ -163,16 +244,29 @@ class Tools:
 
         query = args.get("query")
 
-        if not isinstance(query, str) or not query:
+        if not isinstance(query, str) or not query.strip():
             raise ValueError("O argumento query é obrigatório.")
 
         extensions = args.get("extensions", [])
 
         if not isinstance(extensions, list):
-            raise ValueError("extensions precisa ser uma lista.")
+            raise TypeError("extensions precisa ser uma lista.")
 
         if not all(isinstance(ext, str) for ext in extensions):
-            raise ValueError("Todas as extensões precisam ser textos.")
+            raise TypeError("Todas as extensões precisam ser textos.")
+
+        normalized_extensions = set()
+
+        for extension in extensions:
+            normalized = extension.strip().lower()
+
+            if not normalized:
+                continue
+
+            if not normalized.startswith("."):
+                normalized = f".{normalized}"
+
+            normalized_extensions.add(normalized)
 
         results = []
         files = self.workspace.list_files()
@@ -184,31 +278,30 @@ class Tools:
 
             path = Path(relative)
 
-            if extensions and path.suffix.lower() not in extensions:
+            if (
+                normalized_extensions
+                and path.suffix.lower() not in normalized_extensions
+            ):
                 continue
 
             try:
-                content = self.workspace.read(relative)
-
-                if not isinstance(content, str):
-                    continue
-
-                for line_number, line in enumerate(
-                    content.splitlines(),
-                    start=1
-                ):
-
-                    if query.lower() in line.lower():
-
-                        results.append(
-                            f"{relative}:{line_number}: {line.strip()[:300]}"
-                        )
-
-                        if len(results) >= 100:
-                            break
-
-            except (ValueError, TypeError, PermissionError, OSError):
+                content = self.workspace.read_text(relative)
+            except (ValueError, PermissionError, OSError):
                 continue
+
+            for line_number, line in enumerate(
+                content.splitlines(),
+                start=1
+            ):
+
+                if query.lower() in line.lower():
+
+                    results.append(
+                        f"{relative}:{line_number}: {line.strip()[:300]}"
+                    )
+
+                    if len(results) >= 100:
+                        break
 
         if not results:
             return "Nenhuma ocorrência encontrada."
@@ -224,7 +317,7 @@ class Tools:
         path = args.get("path", ".")
 
         if not isinstance(path, str):
-            raise ValueError("Caminho inválido.")
+            raise TypeError("Caminho inválido.")
 
         if path == ".":
             target = self.workspace.root
@@ -232,7 +325,7 @@ class Tools:
             target = self.workspace.resolve(path)
 
         if not target.is_dir():
-            return "Diretório não encontrado."
+            return "Erro: diretório não encontrado."
 
         entries = []
 
@@ -248,7 +341,7 @@ class Tools:
                 relative = item.relative_to(self.workspace.root)
 
                 # Valida também arquivos sensíveis.
-                if self.workspace._is_sensitive(item):
+                if self.workspace.is_sensitive(item):
                     continue
 
                 if item.is_dir():
@@ -278,7 +371,7 @@ class Tools:
         target = self.workspace.resolve(path)
 
         if not target.is_file():
-            return "Arquivo não encontrado."
+            return "Erro: arquivo não encontrado."
 
         stat = target.stat()
 

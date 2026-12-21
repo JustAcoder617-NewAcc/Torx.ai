@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 
-import os
-import json
 import asyncio
+import json
+import os
+import sys
 from pathlib import Path
 from typing import ClassVar
 
 import requests
 from dotenv import load_dotenv
-
 from rich.text import Text
-
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Header, Footer, Input, RichLog, Static
-
+from textual.widgets import Footer, Header, Input, RichLog, Static
 
 # ============================================================
 # CARREGAMENTO DO .ENV
@@ -23,11 +21,44 @@ from textual.widgets import Header, Footer, Input, RichLog, Static
 BASE_DIR = Path(__file__).resolve().parent.parent
 ENV_PATH = BASE_DIR / ".env"
 
-load_dotenv(ENV_PATH, override=True)
+load_dotenv(ENV_PATH)
 
 
 def get_env(name: str, default: str = "") -> str:
     return os.getenv(name, default).strip()
+
+
+def get_int_env(name: str, default: int) -> int:
+    raw = get_env(name, str(default))
+
+    try:
+        return int(raw)
+    except ValueError as error:
+        raise ValueError(
+            f"{name} deve ser um número inteiro válido."
+        ) from error
+
+
+def get_float_env(name: str, default: float) -> float:
+    raw = get_env(name, str(default))
+
+    try:
+        return float(raw)
+    except ValueError as error:
+        raise ValueError(
+            f"{name} deve ser um número válido."
+        ) from error
+
+
+def normalize_model_name(name: str) -> str:
+    name = name.strip()
+    last_slash = name.rfind("/")
+    last_colon = name.rfind(":")
+
+    if last_colon <= last_slash:
+        return f"{name}:latest"
+
+    return name
 
 
 # ============================================================
@@ -118,7 +149,7 @@ class TorxChatApp(App):
     }
     """
 
-    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
+    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [  # type: ignore[assignment]
         ("ctrl+c", "quit", "Sair"),
         ("ctrl+l", "clear_chat", "Limpar"),
         ("ctrl+r", "reset_chat", "Resetar"),
@@ -151,18 +182,13 @@ class TorxChatApp(App):
             "Torx AI"
         )
 
-        self.system_prompt = get_env(
-            "AGENT_SYSTEM_PROMPT_CHABOT"
+        self.system_prompt = (
+            get_env("AGENT_SYSTEM_PROMPT_CHATBOT")
+            or get_env("AGENT_SYSTEM_PROMPT_CHABOT")
         )
 
-        self.temperature = float(
-            get_env("TEMPERATURE", "0.7")
-        )
-
-        self.max_tokens = int(
-            get_env("MAX_TOKENS", "2048")
-        )
-
+        self.temperature = get_float_env("TEMPERATURE", 0.7)
+        self.max_tokens = get_int_env("MAX_TOKENS", 2048)
 
         if self.provider != "ollama":
             raise RuntimeError(
@@ -172,6 +198,11 @@ class TorxChatApp(App):
         if not self.model:
             raise ValueError(
                 "LLM_MODEL não foi definido no .env."
+            )
+
+        if not self.base_url:
+            raise ValueError(
+                "OLLAMA_BASE_URL não foi definido no .env."
             )
 
         if not self.chatbot_name:
@@ -385,9 +416,24 @@ class TorxChatApp(App):
 
             data = await asyncio.to_thread(check)
 
+            if not isinstance(data, dict):
+                raise ValueError(  # noqa: TRY004 - validação de resposta da API
+                    "Resposta inválida do Ollama."
+                )
+
+            raw_models = data.get("models", [])
+
+            if not isinstance(raw_models, list):
+                raise ValueError(  # noqa: TRY004 - validação de resposta da API
+                    "Resposta inválida do Ollama."
+                )
+
             models = [
-                item.get("name", "")
-                for item in data.get("models", [])
+                item["name"].strip()
+                for item in raw_models
+                if isinstance(item, dict)
+                and isinstance(item.get("name"), str)
+                and item["name"].strip()
             ]
 
             self.set_status(
@@ -401,13 +447,12 @@ class TorxChatApp(App):
                 "green"
             )
 
+            available_names = {
+                normalize_model_name(name) for name in models
+            }
+
             available = (
-                self.model in models
-                or self.model.split(":")[0]
-                in [
-                    name.split(":")[0]
-                    for name in models
-                ]
+                normalize_model_name(self.model) in available_names
             )
 
             if not available:
@@ -423,6 +468,19 @@ class TorxChatApp(App):
                     "Verifique o modelo com: ollama list",
                     "yellow"
                 )
+
+        except ValueError:
+
+            self.set_status(
+                "INVALID RESPONSE",
+                "#ef4444"
+            )
+
+            self.write_log(
+                "ERROR",
+                "Resposta inválida recebida do Ollama.",
+                "bold red"
+            )
 
         except requests.exceptions.RequestException:
 
@@ -448,13 +506,22 @@ class TorxChatApp(App):
             RichLog
         ).clear()
 
-        self.set_status("READY")
+        if not self.busy:
+            self.set_status("READY")
 
     # ========================================================
     # RESETAR CONVERSA
     # ========================================================
 
     def action_reset_chat(self):
+
+        if self.busy:
+            self.write_log(
+                "SYSTEM",
+                "Aguarde a resposta atual terminar antes de resetar a conversa.",
+                "yellow"
+            )
+            return
 
         self.reset_messages()
 
@@ -557,6 +624,11 @@ class TorxChatApp(App):
 
         self.busy = True
 
+        self.query_one(
+            "#prompt",
+            Input
+        ).disabled = True
+
         self.set_status(
             "THINKING...",
             "#f59e0b"
@@ -628,7 +700,7 @@ class TorxChatApp(App):
                 "#ef4444"
             )
 
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - erro inesperado precisa ser exibido na UI
 
             self.write_log(
                 "ERROR",
@@ -645,10 +717,13 @@ class TorxChatApp(App):
 
             self.busy = False
 
-            self.query_one(
-                "#prompt",
-                Input
-            ).focus()
+            if self.is_running:
+                input_widget = self.query_one(
+                    "#prompt",
+                    Input
+                )
+                input_widget.disabled = False
+                input_widget.focus()
 
     # ========================================================
     # COMUNICAÇÃO COM O OLLAMA
@@ -707,12 +782,25 @@ class TorxChatApp(App):
 
                     data = json.loads(line)
 
+                    if not isinstance(data, dict):
+                        raise RuntimeError(  # noqa: TRY004 - validação de resposta da API
+                            "Resposta inválida recebida do Ollama."
+                        )
+
+                    if data.get("error"):
+                        raise RuntimeError(
+                            f"Erro do Ollama: {data['error']}"
+                        )
+
+                    message = data.get("message", {})
+
                     content = (
-                        data.get("message", {})
-                        .get("content", "")
+                        message.get("content", "")
+                        if isinstance(message, dict)
+                        else ""
                     )
 
-                    if content:
+                    if isinstance(content, str) and content:
                         chunks.append(content)
 
                     if data.get("done", False):
@@ -756,6 +844,20 @@ class TorxChatApp(App):
 # EXECUTAR APLICAÇÃO
 # ============================================================
 
+def main():  # pragma: no cover - ponto de entrada da UI
+
+    try:
+        app = TorxChatApp()
+    except (RuntimeError, ValueError) as error:
+        print(
+            f"[TORX] Erro de configuração: {error}",
+            file=sys.stderr
+        )
+        raise SystemExit(1) from error
+
+    app.run()
+
+
 if __name__ == "__main__":
 
-    TorxChatApp().run()
+    main()
