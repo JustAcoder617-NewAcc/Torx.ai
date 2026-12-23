@@ -72,7 +72,9 @@ class Workspace:
         if not relative.parts:
             raise PermissionError("Caminho vazio.")
 
-        if any(part in self.EXCLUDED for part in relative.parts):
+        excluded_lower = {item.lower() for item in self.EXCLUDED}
+
+        if any(part.lower() in excluded_lower for part in relative.parts):
             raise PermissionError("Acesso a diretório protegido.")
 
         target = self.root / relative
@@ -221,6 +223,7 @@ class Workspace:
     def list_files(self):
 
         files = []
+        excluded_lower = {item.lower() for item in self.EXCLUDED}
 
         for current, directories, filenames in os.walk(
             self.root,
@@ -232,8 +235,9 @@ class Workspace:
             directories[:] = [
                 directory
                 for directory in directories
-                if directory not in self.EXCLUDED
+                if directory.lower() not in excluded_lower
                 and not (current_path / directory).is_symlink()
+                and not self.is_sensitive(current_path / directory)
             ]
 
             for filename in filenames:

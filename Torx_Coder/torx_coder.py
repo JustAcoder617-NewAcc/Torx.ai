@@ -28,7 +28,7 @@ ENV_PATH = BASE_DIR.parent / ".env"
 if not ENV_PATH.exists():
     ENV_PATH = BASE_DIR / ".env"
 
-load_dotenv(ENV_PATH)
+load_dotenv(ENV_PATH, override=False)
 
 
 def get_env(name, default=""):
@@ -175,11 +175,11 @@ class TorxApp(App):
                 f"Provedor não suportado: {self.provider}"
             )
 
-        self.model = get_env("LLM_MODEL", "qwen2.5-coder:7b")
+        self.model = get_env("AGENT_MODEL")
 
         if not self.model:
             raise ValueError(
-                "LLM_MODEL não foi definido no .env."
+                "AGENT_MODEL não foi definido no .env."
             )
 
         self.base_url = get_env(
@@ -203,7 +203,7 @@ class TorxApp(App):
                 "TEMPERATURE deve estar entre 0 e 2."
             )
 
-        self.system_prompt = get_env("AGENT_SYSTEM_PROMPT") or None
+        self.system_prompt = None
 
         self.workspace = Workspace()
         self.tools = Tools(self.workspace)
@@ -370,14 +370,12 @@ class TorxApp(App):
             self.log_agent_event(event)
             return
 
-        try:
-            # Executa o evento na thread da UI antes que a thread do agente
-            # continue, preservando a ordem dos logs e do status.
-            self.call_from_thread(self.log_agent_event, event)
-        except RuntimeError:
-            self.post_message(AgentProgress(event))
+        self.post_message(AgentProgress(event))
 
     def on_agent_progress(self, message: AgentProgress):
+
+        if not self.is_running:
+            return
 
         self.log_agent_event(message.event)
 
@@ -404,6 +402,10 @@ class TorxApp(App):
             self.set_status("TORX IS WORKING...", "cyan")
         elif event.kind in ("tool_end", "tool_error"):
             self.set_status("TORX IS THINKING...", "yellow")
+        elif event.kind == "final":
+            self.set_status("TASK COMPLETED", "green")
+        elif event.kind == "warning":
+            self.set_status("WARNING", "yellow")
         elif event.kind == "error":
             self.set_status("ERROR", "red")
 
@@ -537,11 +539,12 @@ class TorxApp(App):
                 prompt
             )
 
-            self.write_log(
-                "TORX",
-                response,
-                "bold white"
-            )
+            if isinstance(response, str) and response.strip():
+                self.write_log(
+                    "TORX",
+                    response,
+                    "bold white"
+                )
 
             self.refresh_file_list()
 
