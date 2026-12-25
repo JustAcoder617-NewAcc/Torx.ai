@@ -555,7 +555,7 @@ class AgentCore:
                         "solicitando execução direta..."
                     )
                     self.messages.append({
-                        "role": "user",
+                        "role": "system",
                         "content": (
                             "Execute a ferramenta apropriada agora em vez de "
                             "apenas descrever o que vai fazer."

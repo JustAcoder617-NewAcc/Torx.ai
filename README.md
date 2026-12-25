@@ -113,6 +113,7 @@ Funcionalidades planejadas:
 - [ ] Agente programador.
 - [ ] Agente de pesquisa.
 - [ ] Agente de revisão de código.
+- [ ] Bob.Torx: um assis
 
 ---
 
