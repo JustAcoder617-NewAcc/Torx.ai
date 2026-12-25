@@ -74,37 +74,80 @@ class TorxApp(App):
     SUB_TITLE = "Autonomous Coding Agent"
 
     CSS = """
+    /* ========================================
+       SCREEN & BASE
+       ======================================== */
     Screen {
         background: #0b0f19;
         color: #e2e8f0;
     }
 
+    /* ========================================
+       HEADER
+       ======================================== */
     Header {
         background: #111827;
         color: #4ade80;
+        border-bottom: solid #263449;
     }
 
+    Header .title {
+        color: #4ade80;
+    }
+
+    /* ========================================
+       FOOTER
+       ======================================== */
     Footer {
         background: #111827;
+        border-top: solid #263449;
     }
 
+    Footer .content {
+        color: #f1f5f9;
+    }
+
+    /* ========================================
+       MAIN CONTAINER
+       ======================================== */
     #main-container {
         height: 1fr;
+        background: #0b0f19;
     }
 
+    /* ========================================
+       SIDEBAR
+       ======================================== */
     #sidebar {
-        width: 32;
+        width: 36;
         background: #111827;
         border-right: solid #263449;
-        padding: 1 2;
+        padding: 2 3;
+        min-height: 100vh;
+        overflow-y: auto;
+    }
+
+    #sidebar Static:hover {
+        background: #1a2232;
     }
 
     #brand {
         color: #4ade80;
         text-style: bold;
-        margin-bottom: 1;
+        margin-bottom: 2;
+        padding-bottom: 2;
+        border-bottom: solid #263449;
     }
 
+    #model-info {
+        margin-top: 2;
+    }
+
+    #sidebar Static:last-child {
+        margin-top: 2;
+    }
+
+    /* Section titles */
     .section-title {
         color: #60a5fa;
         text-style: bold;
@@ -112,20 +155,41 @@ class TorxApp(App):
         margin-bottom: 1;
     }
 
+    /* Info lines */
     .info {
         color: #94a3b8;
         margin-bottom: 1;
     }
 
+    /* File list */
     #file-list {
         color: #cbd5e1;
         height: 1fr;
         overflow-y: auto;
     }
 
+    #file-list Static {
+        margin: 1 0;
+        padding: 1;
+    }
+
+    #file-list Static:hover {
+        background: #1a2232;
+        color: #cbd5e1;
+    }
+
+    #file-list Static.--selected {
+        background: #4ade80;
+        color: #0b0f19;
+    }
+
+    /* ========================================
+       CHAT PANEL
+       ======================================== */
     #chat-panel {
         width: 1fr;
-        padding: 1 2;
+        background: #0b0f19;
+        padding: 2 3;
     }
 
     #chat-title {
@@ -134,26 +198,86 @@ class TorxApp(App):
         margin-bottom: 1;
     }
 
+    /* ========================================
+       CHAT LOG
+       ======================================== */
     #chat-log {
         height: 1fr;
+        background: #1a2232;
         border: solid #263449;
-        background: #0f172a;
-        padding: 1;
+        padding: 1 2;
+        overflow-y: auto;
     }
 
+    #chat-log RichLog .user-message {
+        color: #4ade80;
+        text-style: bold;
+    }
+
+    #chat-log RichLog .assistant-message {
+        color: #cbd5e1;
+    }
+
+    #chat-log RichLog .system-message {
+        color: #94a3b8;
+        text-style: italic;
+    }
+
+    /* ========================================
+       STATUS BAR
+       ======================================== */
     #status {
         height: 1;
         color: #4ade80;
         margin-top: 1;
+        padding: 0 1;
     }
 
+    #status .--good {
+        color: #4ade80;
+    }
+
+    #status .--warning {
+        color: #f6e05e;
+    }
+
+    #status .--error {
+        color: #f87171;
+    }
+
+    /* ========================================
+       INPUT PROMPT
+       ======================================== */
     #prompt {
-        border: solid #2563eb;
+        border: solid #60a5fa;
         background: #111827;
+        color: #f1f5f9;
     }
 
     #prompt:focus {
         border: solid #4ade80;
+        background: #1a2232;
+    }
+
+    #prompt:focus Input {
+        background: #1a2232;
+        color: #cbd5e1;
+    }
+
+    #prompt Input.-placeholder {
+        color: #94a3b8;
+    }
+
+    #prompt:disabled {
+        opacity: 0.5;
+    }
+
+    /* ========================================
+       TRANSITIONS
+       ======================================== */
+    Static,
+    Input {
+        transition: background 150ms out_cubic, border 150ms out_cubic, color 150ms out_cubic;
     }
     """
 
@@ -246,6 +370,7 @@ class TorxApp(App):
                 yield Static(
                     f"Provider: {self.provider}\n"
                     f"Model: {self.model}",
+                    id="model-info",
                     classes="info"
                 )
 
