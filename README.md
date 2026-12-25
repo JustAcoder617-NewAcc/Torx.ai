@@ -26,8 +26,21 @@ Seu objetivo é funcionar como um assistente capaz de:
 - Auxiliar em tarefas gerais.
 - Evoluir futuramente com ferramentas, automações e agentes especializados.
 
-E o Torx-Code é um Agente de IA (como o (opencode)[opencode.ai)), que, usando o própio Torx, consegue programar o que você pedir e ler arquivos, direto no seu workspace!
+# 💻 Torx-Code — Agente de Programação
 
+O *Torx-Code* é um agente de inteligência artificial especializado em desenvolvimento de software, inspirado em ferramentas como o OpenCode.
+
+Integrado ao ecossistema Torx.ai, utiliza o próprio Torx como inteligência central para interpretar instruções, analisar arquivos e desenvolver soluções diretamente no workspace do usuário.
+
+Seu objetivo é atuar como um assistente de programação capaz de auxiliar na criação de funcionalidades, refatoração, correção de bugs e desenvolvimento de aplicações através de comandos em linguagem natural.
+
+## 🚧 Status do desenvolvimento
+
+O Torx-Code ainda está em desenvolvimento ativo. Suas funcionalidades, arquitetura e capacidades estão em constante evolução. Algumas funcionalidades podem estar incompletas, sofrer alterações ou ainda não estar disponíveis.
+
+A proposta é evoluir gradualmente para um agente de programação cada vez mais autônomo, versátil e integrado ao ambiente de desenvolvimento.
+
+Mais do que sugerir código, o Torx-Code busca transformar suas ideias em implementações reais.
 ---
 
 ## ⚙️ Tecnologia
@@ -53,11 +66,9 @@ Baixe e instale:
 https://ollama.com/download
 
 ### 2. Baixe o modelo
-
 ```bash
-ollama pull qwen2.5:1.5b
+ollama pull qwen2.5:3b
 ```
-
 ### 3. Clone o repositório
 
 ```bash
@@ -71,16 +82,20 @@ cd Torx.ai
 ```
 
 ### 4. Crie o modelo Torx
-
+Crie o modelo do Chatbot:
 ```bash
 cd Torx_Configs
-ollama create Torx.ai -f Modelfile
+ollama create Torx.ai:latest -f Torx_Configs
+```
+Depois o modelo do Agente:
+```bash
+ollama create Torx-Coder:latest -f Torx_Coder_Configs
 ```
 
 ### 5. Execute o Torx
 
 ```bash
-ollama run Torx.ai
+ollama run Torx.ai:latest
 ```
 
 Pronto! Seu Torx estará funcionando localmente pelo terminal.
@@ -91,11 +106,28 @@ Pronto! Seu Torx estará funcionando localmente pelo terminal.
 
 - Sistema operacional compatível com Ollama.
 - Ollama instalado.
-- Memória RAM suficiente para o modelo escolhido.
+- Memória RAM suficiente para o modelo escolhido (o dono deste repo usa 8gb e roda o qwen2.5:3b liso com OOM killer as vezes).
 - Espaço em disco para armazenar os modelos.
 
 O desempenho depende do hardware e da quantização do modelo utilizado.
 
+
+### 💻 Requisitos de Hardware
+
+| Componente | Mínimo | Recomendado |
+|---|---|---|
+| Memória RAM | 8 GB | 16 GB+ |
+| CPU | x86_64, 4 núcleos, 4 threads, AVX2 desejável | x86_64 moderno, 6–8 núcleos, 12–16 threads, AVX2 |
+| Espaço em disco (livre) | 5 GB | 20 GB+ |
+| Tipo de armazenamento | HDD | SSD |
+
+### 🖥️ Sistemas Operacionais
+
+| Sistema | Mínimo | Recomendado |
+|---|---|---|
+| Windows | Windows 10 22H2 | Windows 11 64-bit |
+| Linux | Ubuntu 22.04 LTS | Ubuntu 24.04 LTS |
+| macOS | macOS 13 | macOS 14+ |
 ---
 
 ## 🎯 Objetivos do projeto
