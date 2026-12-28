@@ -67,9 +67,39 @@ class Tools:
             elif tool == "run_python":
                 return (
                     "Erro: execução Python desativada. "
-                    "É necessário implementar um sandbox "
-                    "antes de habilitar esta ferramenta."
+                    "o role:system desativou isto por segurança."
                 )
+            
+            elif tool == "create_directory":
+                return self.create_directory(args)
+
+            elif tool == "rename_file":
+                return self.rename_file(args)
+
+            elif tool == "copy_file":
+                return self.copy_file(args)
+
+            elif tool == "move_file":
+                return self.move_file(args)
+
+            elif tool == "read_lines":
+                return self.read_lines(args)
+
+            elif tool == "tree_directory":
+                return self.tree_directory(args)
+
+            elif tool == "get_file_info":
+                return self.get_file_info(args)
+
+            elif tool == "get_file_hash":
+                return self.get_file_hash(args)
+
+            elif tool == "compare_files":
+                return self.compare_files(args)
+
+            elif tool == "count_lines":
+                return self.count_lines(args)
+
 
             return f"Erro: ferramenta desconhecida: {tool}"
 
@@ -382,3 +412,121 @@ class Tools:
             f"Tamanho: {stat.st_size} bytes\n"
             f"Diretório pai: {target.parent.relative_to(self.workspace.root)}"
         )
+    
+    # ========================================================
+    # CRIAR DIRETÓRIO
+    # ========================================================
+
+    def create_directory(self, args):
+        path = self.get_path(args)
+
+        return self.workspace.create_directory(path)
+
+    # ========================================================
+    # RENOMEAR ARQUIVO
+    # ========================================================
+
+    def rename_file(self, args):
+        path = self.get_path(args)
+        new_path = args.get("new_path")
+
+        if not isinstance(new_path, str) or not new_path.strip():
+            raise ValueError("O argumento new_path é obrigatório.")
+
+        return self.workspace.rename_file(path, new_path)
+
+    # ========================================================
+    # COPIAR ARQUIVO
+    # ========================================================
+
+    def copy_file(self, args):
+        path = self.get_path(args)
+        destination = args.get("destination")
+
+        if not isinstance(destination, str) or not destination.strip():
+            raise ValueError("O argumento destination é obrigatório.")
+
+        return self.workspace.copy_file(path, destination)
+
+    # ========================================================
+    # MOVER ARQUIVO
+    # ========================================================
+
+    def move_file(self, args):
+        path = self.get_path(args)
+        destination = args.get("destination")
+
+        if not isinstance(destination, str) or not destination.strip():
+            raise ValueError("O argumento destination é obrigatório.")
+
+        return self.workspace.move_file(path, destination)
+
+    # ========================================================
+    # LER LINHAS
+    # ========================================================
+
+    def read_lines(self, args):
+        path = self.get_path(args)
+
+        start = args.get("start", 1)
+        end = args.get("end")
+
+        return self.workspace.read_lines(path, start, end)
+
+    # ========================================================
+    # ÁRVORE DE DIRETÓRIOS
+    # ========================================================
+
+    def tree_directory(self, args):
+        path = args.get("path", ".")
+
+        if not isinstance(path, str):
+            raise TypeError("Caminho inválido.")
+
+        max_depth = args.get("max_depth", 5)
+
+        return self.workspace.tree_directory(path, max_depth)
+
+    # ========================================================
+    # INFORMAÇÕES DO ARQUIVO
+    # ========================================================
+
+    def get_file_info(self, args):
+        path = self.get_path(args)
+
+        return self.workspace.get_file_info(path)
+
+    # ========================================================
+    # HASH DO ARQUIVO
+    # ========================================================
+
+    def get_file_hash(self, args):
+        path = self.get_path(args)
+
+        return self.workspace.get_file_hash(path)
+
+    # ========================================================
+    # COMPARAR ARQUIVOS
+    # ========================================================
+
+    def compare_files(self, args):
+        path1 = args.get("path1")
+        path2 = args.get("path2")
+
+        if not isinstance(path1, str) or not path1.strip():
+            raise ValueError("O argumento path1 é obrigatório.")
+
+        if not isinstance(path2, str) or not path2.strip():
+            raise ValueError("O argumento path2 é obrigatório.")
+
+        return self.workspace.compare_files(path1, path2)
+
+    # ========================================================
+    # CONTAR LINHAS
+    # ========================================================
+
+    def count_lines(self, args):
+        path = self.get_path(args)
+
+        return self.workspace.count_lines(path)
+

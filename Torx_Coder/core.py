@@ -308,6 +308,236 @@ class AgentCore:
                         "required": ["path"]
                     }
                 }
+            },
+
+            {
+                "type": "function",
+                "function": {
+                    "name": "create_directory",
+                    "description": (
+                        "Cria um diretório no workspace. "
+                        "Cria também os diretórios pais necessários."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Caminho relativo do diretório."
+                            }
+                        },
+                        "required": ["path"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "rename_file",
+                    "description": (
+                        "Renomeia um arquivo existente dentro do workspace. "
+                        "Não sobrescreve arquivos existentes."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Caminho atual do arquivo."
+                            },
+                            "new_path": {
+                                "type": "string",
+                                "description": "Novo caminho do arquivo."
+                            }
+                        },
+                        "required": ["path", "new_path"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "copy_file",
+                    "description": (
+                        "Copia um arquivo existente para outro caminho "
+                        "dentro do workspace. Não sobrescreve destinos."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Caminho do arquivo original."
+                            },
+                            "destination": {
+                                "type": "string",
+                                "description": "Caminho de destino da cópia."
+                            }
+                        },
+                        "required": ["path", "destination"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "move_file",
+                    "description": (
+                        "Move um arquivo para outro diretório do workspace. "
+                        "Não sobrescreve arquivos existentes."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Caminho atual do arquivo."
+                            },
+                            "destination": {
+                                "type": "string",
+                                "description": "Novo caminho do arquivo."
+                            }
+                        },
+                        "required": ["path", "destination"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_lines",
+                    "description": (
+                        "Lê um intervalo específico de linhas de um arquivo. "
+                        "Use para consultar partes de arquivos grandes."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Caminho relativo do arquivo."
+                            },
+                            "start": {
+                                "type": "integer",
+                                "description": "Linha inicial, começando em 1."
+                            },
+                            "end": {
+                                "type": "integer",
+                                "description": "Linha final inclusiva."
+                            }
+                        },
+                        "required": ["path"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "tree_directory",
+                    "description": (
+                        "Mostra a estrutura hierárquica de diretórios e "
+                        "arquivos do workspace. Útil para entender a "
+                        "organização de um projeto."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Diretório inicial. Padrão: raiz."
+                            },
+                            "max_depth": {
+                                "type": "integer",
+                                "description": "Profundidade máxima entre 1 e 20."
+                            }
+                        },
+                        "required": []
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_file_info",
+                    "description": (
+                        "Obtém informações e metadados de um arquivo, "
+                        "incluindo tamanho, extensão e datas."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Caminho relativo do arquivo."
+                            }
+                        },
+                        "required": ["path"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_file_hash",
+                    "description": (
+                        "Calcula o hash SHA-256 de um arquivo. "
+                        "Útil para verificar integridade e alterações."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Caminho relativo do arquivo."
+                            }
+                        },
+                        "required": ["path"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "compare_files",
+                    "description": (
+                        "Compara dois arquivos de texto e retorna um diff "
+                        "unificado mostrando as diferenças entre eles."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path1": {
+                                "type": "string",
+                                "description": "Caminho do primeiro arquivo."
+                            },
+                            "path2": {
+                                "type": "string",
+                                "description": "Caminho do segundo arquivo."
+                            }
+                        },
+                        "required": ["path1", "path2"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "count_lines",
+                    "description": (
+                        "Conta o total de linhas, linhas vazias e linhas "
+                        "não vazias de um arquivo."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Caminho relativo do arquivo."
+                            }
+                        },
+                        "required": ["path"]
+                    }
+                }
             }
         ]
 

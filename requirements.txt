@@ -2,3 +2,5 @@ textual
 rich
 python-dotenv
 requests
+hashlib
+difflib
