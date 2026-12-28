@@ -745,7 +745,6 @@ class TorxApp(App):
 # ============================================================
 
 def main():
-
     try:
         app = TorxApp()
     except (RuntimeError, ValueError) as error:
