@@ -24,6 +24,20 @@ Working branch: `ai-cto`
 
 These were executed in a fresh `.venv` built from the fixed `requirements.txt`.
 
+## GitHub Actions results (PR #5, branch `ai-cto`)
+
+All checks pass on the PR head:
+
+- Dependency Audit — pass
+- Coverage — pass
+- mypy — pass
+- Ruff Lint — pass
+- pytest — pass
+- Bandit — pass
+- Syntax Check — pass
+- CodeQL (Analyze) — pass
+- autofix.ci — pass
+
 ## Root causes fixed
 
 1. `requirements.txt` listed `hashlib` and `difflib` (Python standard library, not on PyPI).
@@ -56,6 +70,7 @@ These were executed in a fresh `.venv` built from the fixed `requirements.txt`.
 ## Publication status
 
 - Implemented locally: yes
-- Committed locally: pending (this run)
-- Pushed to GitHub: pending
-- Pull Request opened/updated: pending
+- Committed locally: yes (`45a83f7`, prefix `[AI CTO]`)
+- Pushed to GitHub: yes — `refs/heads/ai-cto` verified on origin
+- Pull Request opened: yes — https://github.com/JustAcoder617-NewAcc/Torx.ai/pull/5
+- PR checks: all 9 green
