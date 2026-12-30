@@ -1,6 +1,9 @@
+import difflib
+import hashlib
 import os
 import secrets
 import stat
+from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import ClassVar
 
@@ -269,3 +272,223 @@ class Workspace:
         target.unlink()
 
         return f"Arquivo removido: {path}"
+
+    def create_directory(self, path):
+
+        target = self.resolve(path)
+
+        target.mkdir(parents=True, exist_ok=True)
+
+        if not target.is_dir():
+            raise PermissionError("O destino não é um diretório.")
+
+        return f"Diretório criado: {path}"
+
+    def _resolve_transfer(self, path, destination):
+
+        source = self.resolve(path)
+        target = self.resolve(destination)
+
+        if not source.is_file():
+            raise FileNotFoundError(f"Arquivo não encontrado: {path}")
+
+        if target.exists():
+            raise FileExistsError(f"O destino já existe: {destination}")
+
+        if not target.parent.is_dir():
+            raise FileNotFoundError(
+                "O diretório de destino não existe."
+            )
+
+        return source, target
+
+    def rename_file(self, path, new_path):
+
+        source, destination = self._resolve_transfer(path, new_path)
+
+        source.rename(destination)
+
+        return f"Arquivo renomeado: {path} -> {new_path}"
+
+    def copy_file(self, path, destination):
+
+        self._resolve_transfer(path, destination)
+
+        self.write(destination, self.read_text(path))
+
+        return f"Arquivo copiado: {path} -> {destination}"
+
+    def move_file(self, path, destination):
+
+        source, target = self._resolve_transfer(path, destination)
+
+        source.rename(target)
+
+        return f"Arquivo movido: {path} -> {destination}"
+
+    def read_lines(self, path, start=1, end=None):
+
+        if (
+            not isinstance(start, int)
+            or isinstance(start, bool)
+            or start < 1
+        ):
+            raise ValueError("start precisa ser um inteiro positivo.")
+
+        if end is not None and (
+            not isinstance(end, int)
+            or isinstance(end, bool)
+            or end < start
+        ):
+            raise ValueError("end inválido.")
+
+        lines = self.read_text(path).splitlines()
+
+        if start > len(lines):
+            return (
+                f"Erro: o arquivo possui {len(lines)} linha(s); "
+                f"start={start} está fora do intervalo."
+            )
+
+        selected = lines[start - 1:end]
+
+        return "\n".join(
+            f"{number}: {line}"
+            for number, line in enumerate(selected, start=start)
+        )
+
+    def tree_directory(self, path=".", max_depth=5):
+
+        if (
+            not isinstance(max_depth, int)
+            or isinstance(max_depth, bool)
+            or not 1 <= max_depth <= 20
+        ):
+            raise ValueError("max_depth precisa estar entre 1 e 20.")
+
+        if path == ".":
+            target = self.root
+        else:
+            target = self.resolve(path)
+
+        if not target.is_dir():
+            raise NotADirectoryError(path)
+
+        excluded = {item.lower() for item in self.EXCLUDED}
+        results = []
+        max_entries = 1000
+
+        def walk(directory, prefix="", depth=0):
+
+            if depth >= max_depth or len(results) >= max_entries:
+                return
+
+            try:
+                entries = sorted(
+                    directory.iterdir(),
+                    key=lambda item: (not item.is_dir(), item.name.lower())
+                )
+            except OSError:
+                return
+
+            entries = [
+                item for item in entries
+                if not item.is_symlink()
+                and item.name.lower() not in excluded
+                and not self.is_sensitive(item)
+            ]
+
+            for index, item in enumerate(entries):
+
+                if len(results) >= max_entries:
+                    return
+
+                last = index == len(entries) - 1
+                connector = "└── " if last else "├── "
+
+                label = item.name + ("/" if item.is_dir() else "")
+                results.append(prefix + connector + label)
+
+                if item.is_dir():
+                    walk(
+                        item,
+                        prefix + ("    " if last else "│   "),
+                        depth + 1
+                    )
+
+        results.append(target.name + "/")
+        walk(target)
+
+        if len(results) >= max_entries:
+            results.append("... limite de entradas atingido.")
+
+        return "\n".join(results)
+
+    def get_file_info(self, path):
+
+        target = self.resolve(path)
+
+        if not target.is_file():
+            raise FileNotFoundError(f"Arquivo não encontrado: {path}")
+
+        metadata = target.stat()
+
+        return (
+            f"Arquivo: {target.name}\n"
+            f"Caminho: {target.relative_to(self.root)}\n"
+            f"Extensão: {target.suffix or 'Sem extensão'}\n"
+            f"Tamanho: {metadata.st_size} bytes\n"
+            f"Modificado: {self._format_timestamp(metadata.st_mtime)}\n"
+            f"Criado: {self._format_timestamp(metadata.st_ctime)}"
+        )
+
+    @staticmethod
+    def _format_timestamp(value):
+        return datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S")
+
+    def get_file_hash(self, path):
+
+        target = self.resolve(path)
+
+        if not target.is_file():
+            raise FileNotFoundError(f"Arquivo não encontrado: {path}")
+
+        if target.stat().st_size > self.MAX_READ_SIZE:
+            raise ValueError("Arquivo excede o limite permitido.")
+
+        digest = hashlib.sha256()
+
+        with target.open("rb") as file:
+            for chunk in iter(lambda: file.read(65536), b""):
+                digest.update(chunk)
+
+        return digest.hexdigest()
+
+    def compare_files(self, path1, path2):
+
+        content1 = self.read_text(path1)
+        content2 = self.read_text(path2)
+
+        if content1 == content2:
+            return "Os arquivos são idênticos."
+
+        differences = difflib.unified_diff(
+            content1.splitlines(),
+            content2.splitlines(),
+            fromfile=path1,
+            tofile=path2,
+            lineterm=""
+        )
+
+        return "\n".join(differences)
+
+    def count_lines(self, path):
+
+        lines = self.read_text(path).splitlines()
+
+        return (
+            f"Arquivo: {path}\n"
+            f"Total de linhas: {len(lines)}\n"
+            f"Linhas não vazias: {sum(1 for line in lines if line.strip())}\n"
+            f"Linhas vazias: {sum(1 for line in lines if not line.strip())}"
+        )

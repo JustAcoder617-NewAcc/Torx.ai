@@ -1,3 +1,4 @@
+import hashlib
 import os
 import stat
 
@@ -166,3 +167,199 @@ def test_list_files_stays_sorted_when_limit_is_reached(ws, monkeypatch):
 
     assert files == sorted(files)
     assert len(files) == 2
+
+
+def test_create_directory_creates_nested_directories(ws):
+    assert ws.create_directory("pkg/sub") == "Diretório criado: pkg/sub"
+    assert (ws.root / "pkg" / "sub").is_dir()
+
+
+def test_create_directory_blocks_path_traversal(ws):
+    with pytest.raises(PermissionError):
+        ws.create_directory("../fora")
+
+
+def test_rename_file_moves_content(ws):
+    ws.write("antigo.py", "x = 1\n")
+
+    assert ws.rename_file("antigo.py", "novo.py") == (
+        "Arquivo renomeado: antigo.py -> novo.py"
+    )
+    assert not (ws.root / "antigo.py").exists()
+    assert ws.read("novo.py") == "x = 1\n"
+
+
+def test_rename_file_requires_missing_source_and_free_destination(ws):
+    ws.write("a.py", "x = 1\n")
+
+    with pytest.raises(FileNotFoundError):
+        ws.rename_file("nao_existe.py", "b.py")
+
+    with pytest.raises(FileExistsError):
+        ws.rename_file("a.py", "a.py")
+
+
+def test_rename_file_requires_existing_destination_directory(ws):
+    ws.write("a.py", "x = 1\n")
+
+    with pytest.raises(FileNotFoundError, match="destino"):
+        ws.rename_file("a.py", "pasta/b.py")
+
+
+def test_copy_file_keeps_source(ws):
+    ws.write("origem.py", "x = 1\n")
+
+    assert ws.copy_file("origem.py", "copia.py") == (
+        "Arquivo copiado: origem.py -> copia.py"
+    )
+    assert ws.read("origem.py") == "x = 1\n"
+    assert ws.read("copia.py") == "x = 1\n"
+
+
+def test_copy_file_refuses_sensitive_destination(ws):
+    ws.write("origem.py", "x = 1\n")
+
+    with pytest.raises(PermissionError):
+        ws.copy_file("origem.py", ".env")
+
+
+def test_copy_file_refuses_sensitive_source(ws):
+    (ws.root / ".env").write_text("SECRET=1\n")
+
+    with pytest.raises(PermissionError):
+        ws.copy_file(".env", "vazado.txt")
+
+
+def test_move_file_relocates_content(ws):
+    ws.write("a.py", "x = 1\n")
+    ws.create_directory("destino")
+
+    assert ws.move_file("a.py", "destino/a.py") == (
+        "Arquivo movido: a.py -> destino/a.py"
+    )
+    assert not (ws.root / "a.py").exists()
+    assert ws.read("destino/a.py") == "x = 1\n"
+
+
+def test_read_lines_numbers_selected_range(ws):
+    ws.write("app.py", "um\ndois\ntres\nquatro\n")
+
+    assert ws.read_lines("app.py", 2, 3) == "2: dois\n3: tres"
+    assert ws.read_lines("app.py", 1) == (
+        "1: um\n2: dois\n3: tres\n4: quatro"
+    )
+
+
+def test_read_lines_rejects_invalid_range(ws):
+    ws.write("app.py", "um\ndois\n")
+
+    with pytest.raises(ValueError, match="start"):
+        ws.read_lines("app.py", 0)
+
+    with pytest.raises(ValueError, match="start"):
+        ws.read_lines("app.py", True)
+
+    with pytest.raises(ValueError, match="end"):
+        ws.read_lines("app.py", 2, 1)
+
+
+def test_read_lines_reports_range_beyond_end_of_file(ws):
+    ws.write("app.py", "um\ndois\n")
+
+    result = ws.read_lines("app.py", 10)
+
+    assert result.startswith("Erro:")
+    assert "2 linha(s)" in result
+
+
+def test_tree_directory_shows_structure_and_excludes(ws):
+    ws.write("app.py", "")
+    ws.write("sub/mod.py", "")
+    (ws.root / "__pycache__").mkdir()
+    (ws.root / "__pycache__" / "x.pyc").write_text("")
+    (ws.root / ".env").write_text("SECRET=1\n")
+
+    tree = ws.tree_directory(".")
+
+    assert "app.py" in tree
+    assert "sub/" in tree
+    assert "mod.py" in tree
+    assert "__pycache__" not in tree
+    assert ".env" not in tree
+
+
+def test_tree_directory_respects_max_depth(ws):
+    ws.write("nivel1/nivel2/arquivo.py", "")
+
+    tree = ws.tree_directory(".", max_depth=1)
+
+    assert "nivel1/" in tree
+    assert "nivel2" not in tree
+
+
+def test_tree_directory_rejects_invalid_max_depth(ws):
+    for value in (0, 21, "3", True):
+        with pytest.raises(ValueError, match="max_depth"):
+            ws.tree_directory(".", value)
+
+
+def test_tree_directory_rejects_file_path(ws):
+    ws.write("app.py", "")
+
+    with pytest.raises(NotADirectoryError):
+        ws.tree_directory("app.py")
+
+
+def test_get_file_info_describes_file(ws):
+    ws.write("app.py", "x = 1\n")
+
+    info = ws.get_file_info("app.py")
+
+    assert "Arquivo: app.py" in info
+    assert "Extensão: .py" in info
+    assert "Tamanho: 6 bytes" in info
+
+
+def test_get_file_info_requires_existing_file(ws):
+    with pytest.raises(FileNotFoundError):
+        ws.get_file_info("nao_existe.py")
+
+
+def test_get_file_hash_matches_sha256(ws):
+    ws.write("app.py", "x = 1\n")
+
+    assert ws.get_file_hash("app.py") == hashlib.sha256(b"x = 1\n").hexdigest()
+
+
+def test_get_file_hash_requires_existing_file(ws):
+    with pytest.raises(FileNotFoundError):
+        ws.get_file_hash("nao_existe.py")
+
+
+def test_compare_files_reports_identical_files(ws):
+    ws.write("a.py", "x = 1\n")
+    ws.write("b.py", "x = 1\n")
+
+    assert ws.compare_files("a.py", "b.py") == "Os arquivos são idênticos."
+
+
+def test_compare_files_returns_unified_diff(ws):
+    ws.write("a.py", "x = 1\n")
+    ws.write("b.py", "x = 2\n")
+
+    diff = ws.compare_files("a.py", "b.py")
+
+    assert "--- a.py" in diff
+    assert "+++ b.py" in diff
+    assert "-x = 1" in diff
+    assert "+x = 2" in diff
+
+
+def test_count_lines_counts_total_and_empty_lines(ws):
+    ws.write("app.py", "um\n\ndois\n")
+
+    report = ws.count_lines("app.py")
+
+    assert "Total de linhas: 3" in report
+    assert "Linhas não vazias: 2" in report
+    assert "Linhas vazias: 1" in report

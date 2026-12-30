@@ -436,3 +436,98 @@ def test_summarize_arguments_truncates_non_string_values():
 
     assert len(summary) < 200
     assert summary.startswith("write_file(")
+
+
+@patch.object(requests, "post")
+def test_chat_runs_real_file_tools_end_to_end(mock_post, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+
+    from tools import Tools
+    from workspace import Workspace
+
+    tools = Tools(Workspace(tmp_path))
+    agent = AgentCore(
+        model="qwen2.5",
+        base_url="http://localhost:11434",
+        tools=tools,
+        max_iterations=6,
+        temperature=0.2,
+    )
+
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "create_directory", '
+            '"arguments": {"path": "pkg"}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "write_file", "arguments": '
+            '{"path": "pkg/app.py", "content": "x = 1\\n"}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "check_python", '
+            '"arguments": {"path": "pkg/app.py"}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Criado."}}'
+        ),
+    ]
+
+    events = []
+    agent.on_event = events.append
+    answer = agent.chat("crie pkg/app.py")
+
+    assert answer == "Criado."
+    assert (tmp_path / "pkg" / "app.py").read_text() == "x = 1\n"
+    assert not [
+        event for event in events if event.kind == "tool_error"
+    ]
+    tool_results = [
+        message["content"]
+        for message in agent.messages
+        if message["role"] == "tool"
+    ]
+    assert tool_results == [
+        "Diretório criado: pkg",
+        "Arquivo salvo: pkg/app.py",
+        "Sintaxe válida: pkg/app.py",
+    ]
+
+
+@patch.object(requests, "post")
+def test_chat_recovers_when_tool_reports_error(mock_post, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+
+    from tools import Tools
+    from workspace import Workspace
+
+    agent = AgentCore(
+        model="qwen2.5",
+        base_url="http://localhost:11434",
+        tools=Tools(Workspace(tmp_path)),
+        max_iterations=4,
+        temperature=0.2,
+    )
+
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "read_file", '
+            '"arguments": {"path": "nao_existe.py"}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Arquivo ausente."}}'
+        ),
+    ]
+
+    events = []
+    agent.on_event = events.append
+    answer = agent.chat("leia nao_existe.py")
+
+    assert answer == "Arquivo ausente."
+    assert any(event.kind == "tool_error" for event in events)
+    assert agent.messages[3]["content"] == "Erro: arquivo não encontrado."

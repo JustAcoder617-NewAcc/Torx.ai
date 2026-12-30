@@ -82,7 +82,7 @@ Ferramentas expostas ao agente:
 - Escrita e organização: `write_file`, `edit_file`, `delete_file`, `create_directory`, `rename_file`, `copy_file`, `move_file`.
 - Verificação e metadados: `check_python`, `get_file_info`, `get_file_hash`, `compare_files`, `count_lines`.
 
-> Situação atual: as ferramentas `create_directory`, `rename_file`, `copy_file`, `move_file`, `read_lines`, `tree_directory`, `get_file_info`, `get_file_hash`, `compare_files` e `count_lines` estão declaradas no agente, mas falham na execução porque os métodos correspondentes não existem em `Torx_Coder/workspace.py`. O problema está registrado em [`CTO/BACKLOG.md`](CTO/BACKLOG.md).
+> Todas as ferramentas acima são executadas por `Torx_Coder/workspace.py`. Os caminhos são relativos à raiz do workspace e validados antes de qualquer operação.
 
 O agente também bloqueia acesso a diretórios como `.git`, `.venv` e `__pycache__`, a arquivos sensíveis (`.env`, chaves e certificados) e a links simbólicos, e não executa código nem comandos de sistema.
 
