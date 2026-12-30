@@ -573,3 +573,58 @@ def test_load_dotenv_reads_the_given_file(tmp_path, monkeypatch):
         assert os.environ["TORX_TEST_DOTENV"] == "valor"
     finally:
         os.environ.pop("TORX_TEST_DOTENV", None)
+
+
+def test_explanation_that_mentions_a_python_file_is_not_an_action_promise():
+    assert not AgentCore._looks_like_unexecuted_action(
+        "O arquivo app.py contém uma função que soma dois números."
+    )
+    assert AgentCore._looks_like_unexecuted_action("Vou criar o arquivo.")
+
+
+@patch.object(requests, "post")
+def test_explanation_is_not_nudged_into_calling_a_tool(mock_post):
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", '
+        '"content": "O arquivo app.py soma dois números."}}'
+    )
+
+    events = []
+    agent = make_agent(max_iterations=3, on_event=events.append)
+    answer = agent.chat("explique app.py")
+
+    assert answer == "O arquivo app.py soma dois números."
+    assert [event.kind for event in events] == ["thinking", "final"]
+    assert mock_post.call_count == 1
+
+
+@patch.object(requests, "post")
+def test_nudge_instruction_is_removed_from_history(mock_post):
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Vou criar o arquivo."}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Feito."}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Ok."}}'
+        ),
+    ]
+
+    events = []
+    agent = make_agent(max_iterations=3, on_event=events.append)
+    assert agent.chat("crie algo") == "Feito."
+
+    assert any(event.kind == "warning" for event in events)
+    assert all(
+        AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
+        for message in agent.messages
+    )
+
+    agent.chat("e agora?")
+
+    assert all(
+        AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
+        for message in agent.messages
+    )

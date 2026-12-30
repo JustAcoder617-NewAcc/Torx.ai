@@ -133,7 +133,11 @@ COMUNICAÇÃO E LIMITES
         "vou remover",
         "vou ler",
         "vou verificar",
-        ".py",
+    )
+
+    _NUDGE_INSTRUCTION = (
+        "Execute a ferramenta apropriada agora em vez de "
+        "apenas descrever o que vai fazer."
     )
 
     def __init__(
@@ -820,6 +824,7 @@ COMUNICAÇÃO E LIMITES
         })
 
         nudge_count = 0
+        nudge_index = None
 
         for iteration in range(self.max_iterations):
 
@@ -830,6 +835,13 @@ COMUNICAÇÃO E LIMITES
             )
 
             message = self.request_model()
+
+            # Temporary instruction: the model already received it in the
+            # request above. Keeping it in the history would ask for tool
+            # execution again in later, unrelated turns.
+            if nudge_index is not None:
+                del self.messages[nudge_index]
+                nudge_index = None
 
             message.setdefault("role", "assistant")
 
@@ -863,11 +875,9 @@ COMUNICAÇÃO E LIMITES
                     )
                     self.messages.append({
                         "role": "system",
-                        "content": (
-                            "Execute a ferramenta apropriada agora em vez de "
-                            "apenas descrever o que vai fazer."
-                        )
+                        "content": self._NUDGE_INSTRUCTION,
                     })
+                    nudge_index = len(self.messages) - 1
                     continue
 
                 self.emit("final", "Tarefa finalizada.")
