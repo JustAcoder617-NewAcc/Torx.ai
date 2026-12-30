@@ -2,13 +2,22 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 import requests
 
+# O .env da aplicação fica na raiz do repositório. O .env do workspace é um
+# arquivo do projeto editado (e protegido das ferramentas): carregá-lo aqui
+# deixaria o projeto sob edição sobrescrever AGENT_MODEL e injetar variáveis
+# arbitrárias no processo do agente, como HTTP_PROXY.
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
-def _load_dotenv(dotenv_path=".env"):
+
+def _load_dotenv(dotenv_path=None):
+    path = ENV_PATH if dotenv_path is None else Path(dotenv_path)
+
     try:
-        with open(dotenv_path, encoding="utf-8") as env_file:
+        with open(path, encoding="utf-8") as env_file:
             for raw_line in env_file:
                 line = raw_line.strip()
                 if not line or line.startswith("#") or "=" not in line:
