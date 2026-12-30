@@ -147,3 +147,12 @@ def test_reset_chat_is_blocked_while_busy(chat_app, monkeypatch):
 
     assert len(chat_app.messages) == 1
     assert any("Aguarde" in message for _, message in logs)
+
+
+def test_missing_system_prompt_error_names_documented_variable(monkeypatch):
+    set_chat_env(monkeypatch)
+    monkeypatch.delenv("AGENT_SYSTEM_PROMPT_CHATBOT", raising=False)
+    monkeypatch.delenv("AGENT_SYSTEM_PROMPT_CHABOT", raising=False)
+
+    with pytest.raises(ValueError, match="AGENT_SYSTEM_PROMPT_CHATBOT"):
+        TorxChatApp()
