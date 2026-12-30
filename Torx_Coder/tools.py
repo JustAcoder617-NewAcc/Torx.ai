@@ -208,6 +208,10 @@ class Tools:
         except FileNotFoundError:
             return "Erro: arquivo não encontrado."
 
+        # Python ignora o BOM UTF-8 ao ler o arquivo do disco, mas compile()
+        # o rejeita quando recebe o texto já decodificado.
+        content = content.removeprefix("\ufeff")
+
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", SyntaxWarning)
@@ -349,7 +353,7 @@ class Tools:
         if not isinstance(path, str):
             raise TypeError("Caminho inválido.")
 
-        if path == ".":
+        if path in (".", "./"):
             target = self.workspace.root
         else:
             target = self.workspace.resolve(path)

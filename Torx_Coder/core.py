@@ -2,13 +2,22 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 import requests
 
+# O .env da aplicação fica na raiz do repositório. O .env do workspace é um
+# arquivo do projeto editado (e protegido das ferramentas): carregá-lo aqui
+# deixaria o projeto sob edição sobrescrever AGENT_MODEL e injetar variáveis
+# arbitrárias no processo do agente, como HTTP_PROXY.
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
-def _load_dotenv(dotenv_path=".env"):
+
+def _load_dotenv(dotenv_path=None):
+    path = ENV_PATH if dotenv_path is None else Path(dotenv_path)
+
     try:
-        with open(dotenv_path, encoding="utf-8") as env_file:
+        with open(path, encoding="utf-8") as env_file:
             for raw_line in env_file:
                 line = raw_line.strip()
                 if not line or line.startswith("#") or "=" not in line:
@@ -124,7 +133,11 @@ COMUNICAÇÃO E LIMITES
         "vou remover",
         "vou ler",
         "vou verificar",
-        ".py",
+    )
+
+    _NUDGE_INSTRUCTION = (
+        "Execute a ferramenta apropriada agora em vez de "
+        "apenas descrever o que vai fazer."
     )
 
     def __init__(
@@ -811,6 +824,7 @@ COMUNICAÇÃO E LIMITES
         })
 
         nudge_count = 0
+        nudge_index = None
 
         for iteration in range(self.max_iterations):
 
@@ -821,6 +835,13 @@ COMUNICAÇÃO E LIMITES
             )
 
             message = self.request_model()
+
+            # Temporary instruction: the model already received it in the
+            # request above. Keeping it in the history would ask for tool
+            # execution again in later, unrelated turns.
+            if nudge_index is not None:
+                del self.messages[nudge_index]
+                nudge_index = None
 
             message.setdefault("role", "assistant")
 
@@ -854,11 +875,9 @@ COMUNICAÇÃO E LIMITES
                     )
                     self.messages.append({
                         "role": "system",
-                        "content": (
-                            "Execute a ferramenta apropriada agora em vez de "
-                            "apenas descrever o que vai fazer."
-                        )
+                        "content": self._NUDGE_INSTRUCTION,
                     })
+                    nudge_index = len(self.messages) - 1
                     continue
 
                 self.emit("final", "Tarefa finalizada.")

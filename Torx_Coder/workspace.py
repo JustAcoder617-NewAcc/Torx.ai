@@ -312,9 +312,13 @@ class Workspace:
 
     def copy_file(self, path, destination):
 
-        self._resolve_transfer(path, destination)
+        source, target = self._resolve_transfer(path, destination)
 
         self.write(destination, self.read_text(path))
+
+        # write() aplica a permissão padrão (0666 & ~umask); a cópia precisa
+        # manter a permissão do original, inclusive o bit de execução.
+        os.chmod(target, stat.S_IMODE(source.stat().st_mode) & 0o777)
 
         return f"Arquivo copiado: {path} -> {destination}"
 
@@ -366,7 +370,7 @@ class Workspace:
         ):
             raise ValueError("max_depth precisa estar entre 1 e 20.")
 
-        if path == ".":
+        if path in (".", "./"):
             target = self.root
         else:
             target = self.resolve(path)
