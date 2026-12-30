@@ -349,7 +349,7 @@ class Tools:
         if not isinstance(path, str):
             raise TypeError("Caminho inválido.")
 
-        if path == ".":
+        if path in (".", "./"):
             target = self.workspace.root
         else:
             target = self.workspace.resolve(path)

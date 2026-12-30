@@ -370,7 +370,7 @@ class Workspace:
         ):
             raise ValueError("max_depth precisa estar entre 1 e 20.")
 
-        if path == ".":
+        if path in (".", "./"):
             target = self.root
         else:
             target = self.resolve(path)

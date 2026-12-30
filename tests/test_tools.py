@@ -340,3 +340,20 @@ def test_list_directory_excludes_protected_directories_case_insensitively(ws):
     assert "app.py" in listing
     assert ".GIT" not in listing
     assert "venv" not in listing
+
+
+def test_list_directory_accepts_dot_slash_as_workspace_root(ws):
+    ws.write("app.py", "")
+
+    listing = Tools(ws).execute("list_directory", {"path": "./"})
+
+    assert "[FILE] app.py" in listing
+
+
+def test_tree_directory_accepts_dot_slash_as_workspace_root(ws):
+    ws.write("app.py", "")
+
+    tree = Tools(ws).execute("tree_directory", {"path": "./"})
+
+    assert "app.py" in tree
+    assert not tree.startswith("Erro:")
