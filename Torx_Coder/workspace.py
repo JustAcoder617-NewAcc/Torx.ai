@@ -3,8 +3,7 @@ import secrets
 import stat
 from pathlib import Path, PureWindowsPath
 from typing import ClassVar
-import hashlib
-import difflib
+
 
 class Workspace:
 

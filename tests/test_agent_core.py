@@ -58,6 +58,16 @@ def test_tool_definitions():
         "list_directory",
         "inspect_file",
         "check_python",
+        "create_directory",
+        "rename_file",
+        "copy_file",
+        "move_file",
+        "read_lines",
+        "tree_directory",
+        "get_file_info",
+        "get_file_hash",
+        "compare_files",
+        "count_lines",
     ]
     assert "run_python" not in names
 
