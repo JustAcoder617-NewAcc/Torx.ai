@@ -212,7 +212,8 @@ class TorxChatApp(App):
 
         if not self.system_prompt:
             raise ValueError(
-                "AGENT_SYSTEM_PROMPT_CHABOT não foi definido no .env."
+                "AGENT_SYSTEM_PROMPT_CHATBOT não foi definido no .env "
+                "(a grafia legada AGENT_SYSTEM_PROMPT_CHABOT também é aceita)."
             )
 
         if not 0 <= self.temperature <= 2:

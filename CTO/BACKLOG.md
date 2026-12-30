@@ -6,20 +6,18 @@ Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P0
 
-- (open) `Tools` chama métodos que não existem em `Workspace`. As ferramentas
+- (done) `Tools` chamava métodos que não existiam em `Workspace`. As ferramentas
   `create_directory`, `rename_file`, `copy_file`, `move_file`, `read_lines`,
   `tree_directory`, `get_file_info`, `get_file_hash`, `compare_files` e
-  `count_lines` levantam `AttributeError: 'Workspace' object has no attribute ...`
-  e o agente recebe apenas `Erro: ferramenta ...`. As implementações desses métodos
-  estão dentro da classe `TorxApp` em `Torx_Coder/torx_coder.py`, onde não são
-  usadas. `AgentCore` captura a exceção, então a sessão não cai, mas metade das
-  ferramentas anunciadas ao modelo não funciona. Registrado pela auditoria de
-  documentação (`ai-reviser`), sem alteração de código.
-- (open) `Run.c` está dessincronizado do binário `TorxApp` publicado. O fonte não
-  imprime o menu ("Diga o que quer fazer: 1/2") que o binário exibe e, quando é
-  compilado e executado sem argumentos, faz `strcmp(argv[1], "1")` com
-  `argv[1] == NULL`, terminando em segfault (SIGSEGV). O `TorxApp` versionado
-  funciona, mas não é reproduzível a partir de `Run.c`.
+  `count_lines` levantavam `AttributeError: 'Workspace' object has no attribute ...`
+  e o agente recebia apenas `Erro: ferramenta ...`. Os métodos foram implementados
+  em `Torx_Coder/workspace.py`, as cópias mortas em `TorxApp` foram removidas e
+  `tests/test_tools.py` agora falha se uma ferramenta declarada ao modelo não
+  estiver implementada.
+- (done) `Run.c` estava dessincronizado do binário `TorxApp` publicado: o fonte não
+  imprimia o menu ("Diga o que quer fazer: 1/2") e, compilado e executado sem
+  argumentos, fazia `strcmp(argv[1], "1")` com `argv[1] == NULL`, terminando em
+  segfault (SIGSEGV). O fonte agora reproduz o comportamento do binário.
 - (done) Remove stdlib packages (`hashlib`, `difflib`) from `requirements.txt` so
   dependency installation, pytest, mypy, Coverage and Dependency Audit succeed.
 - (done) Fix Ruff findings (missing/unused imports, import order, SIM102).
@@ -29,11 +27,11 @@ Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P1
 
-- `rebase.sh` is malformed and will fail if executed (concatenated statements,
-  corrupted glob, broken shebang). Rewrite it as valid Bash or remove it and document
-  the sync procedure. Not covered by CI today.
-- Add an integration test that drives `AgentCore.chat` against a stubbed multi-step
-  tool sequence to guard planning/error-recovery regressions.
+- (done) `rebase.sh` was malformed and failed if executed (concatenated
+  statements, corrupted glob, broken shebang). Rewritten as valid Bash and verified
+  end to end against a local clone.
+- (done) Integration test drives `AgentCore.chat` against a stubbed multi-step tool
+  sequence with the real `Tools`/`Workspace` (see `tests/test_agent_core.py`).
 - Add `.env.example` with all supported variables and safe defaults.
 
 ## P2

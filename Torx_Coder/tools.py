@@ -358,13 +358,14 @@ class Tools:
             return "Erro: diretório não encontrado."
 
         entries = []
+        excluded = {name.lower() for name in self.workspace.EXCLUDED}
 
         for item in sorted(target.iterdir(), key=lambda p: p.name.lower()):
 
             if item.is_symlink():
                 continue
 
-            if item.name in self.workspace.EXCLUDED:
+            if item.name.lower() in excluded:
                 continue
 
             try:

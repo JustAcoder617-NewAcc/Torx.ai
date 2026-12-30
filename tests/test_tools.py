@@ -1,3 +1,5 @@
+import pytest
+from core import AgentCore
 from tools import Tools
 
 
@@ -210,3 +212,131 @@ def test_search_content_normalizes_extension_case_and_spaces(ws):
     )
 
     assert "app.py:1" in result
+
+
+def test_every_tool_declared_to_the_model_is_implemented(ws):
+    agent = AgentCore(
+        model="qwen2.5",
+        base_url="http://localhost:11434",
+        tools=Tools(ws),
+    )
+
+    missing = [
+        definition["function"]["name"]
+        for definition in agent.tool_definitions
+        if not callable(getattr(Tools, definition["function"]["name"], None))
+    ]
+
+    assert missing == []
+
+
+def test_every_declared_tool_executes_without_attribute_error(ws):
+    ws.write("app.py", "x = 1\n")
+    ws.write("outro.py", "x = 2\n")
+    ws.create_directory("pasta")
+    tools = Tools(ws)
+
+    agent = AgentCore(
+        model="qwen2.5",
+        base_url="http://localhost:11434",
+        tools=tools,
+    )
+
+    arguments = {
+        "list_files": {},
+        "read_file": {"path": "app.py"},
+        "write_file": {"path": "novo.py", "content": "y = 1\n"},
+        "edit_file": {
+            "path": "novo.py",
+            "old_string": "y = 1",
+            "new_string": "y = 2",
+        },
+        "delete_file": {"path": "novo.py"},
+        "search_files": {"query": "app"},
+        "search_content": {"query": "x = 1"},
+        "list_directory": {"path": "pasta"},
+        "inspect_file": {"path": "app.py"},
+        "check_python": {"path": "app.py"},
+        "create_directory": {"path": "criada"},
+        "rename_file": {"path": "app.py", "new_path": "renomeado.py"},
+        "copy_file": {"path": "renomeado.py", "destination": "copia.py"},
+        "move_file": {"path": "copia.py", "destination": "pasta/copia.py"},
+        "read_lines": {"path": "renomeado.py", "start": 1, "end": 1},
+        "tree_directory": {"path": ".", "max_depth": 2},
+        "get_file_info": {"path": "renomeado.py"},
+        "get_file_hash": {"path": "renomeado.py"},
+        "compare_files": {"path1": "renomeado.py", "path2": "outro.py"},
+        "count_lines": {"path": "renomeado.py"},
+    }
+
+    declared = {
+        definition["function"]["name"]
+        for definition in agent.tool_definitions
+    }
+
+    assert declared == set(arguments)
+
+    for name in sorted(declared):
+        result = tools.execute(name, arguments[name])
+        assert "has no attribute" not in str(result)
+        assert not str(result).startswith("Erro: ferramenta desconhecida")
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("get_file_hash", {"path": "nao_existe.py"}),
+        ("get_file_info", {"path": "nao_existe.py"}),
+        ("rename_file", {"path": "nao_existe.py", "new_path": "b.py"}),
+        ("copy_file", {"path": "nao_existe.py", "destination": "b.py"}),
+        ("move_file", {"path": "nao_existe.py", "destination": "b.py"}),
+    ],
+)
+def test_new_tools_report_missing_files_as_errors(ws, tool, args):
+    result = Tools(ws).execute(tool, args)
+
+    assert result.startswith(f"Erro: ferramenta {tool}:")
+    assert "não encontrado" in result
+
+
+def test_rename_file_requires_new_path(ws):
+    ws.write("app.py", "x = 1\n")
+
+    result = Tools(ws).execute("rename_file", {"path": "app.py"})
+
+    assert "new_path" in result
+
+
+def test_copy_and_move_require_destination(ws):
+    ws.write("app.py", "x = 1\n")
+    tools = Tools(ws)
+
+    assert "destination" in tools.execute("copy_file", {"path": "app.py"})
+    assert "destination" in tools.execute("move_file", {"path": "app.py"})
+
+
+def test_compare_files_requires_both_paths(ws):
+    result = Tools(ws).execute("compare_files", {"path1": "a.py"})
+
+    assert "path2" in result
+
+
+def test_tree_directory_rejects_invalid_max_depth(ws):
+    result = Tools(ws).execute("tree_directory", {"path": ".", "max_depth": 99})
+
+    assert "max_depth" in result
+
+
+def test_list_directory_excludes_protected_directories_case_insensitively(ws):
+    (ws.root / ".GIT").mkdir()
+    (ws.root / ".GIT" / "config").write_text("")
+    (ws.root / "venv").mkdir()
+    (ws.root / "venv" / "x.py").write_text("")
+    ws.write("app.py", "")
+    tools = Tools(ws)
+
+    listing = tools.execute("list_directory", {})
+
+    assert "app.py" in listing
+    assert ".GIT" not in listing
+    assert "venv" not in listing
