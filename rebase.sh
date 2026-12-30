@@ -64,7 +64,7 @@ fi
 
 # If no previous configuration exists, include normal project folders
 if [[ ${#DIRS[@]} -eq 0 ]]; then
-    DIRS=(Torx_Chat Torx_Coder Torx_Configs TorxApp tests .github)
+    DIRS=(Torx_Chat Torx_Coder Torx_Configs tests .github)
 fi
 
 git sparse-checkout set "${DIRS[@]}"
