@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import asyncio
+import difflib
+import hashlib
 import os
 import sys
 import threading
@@ -10,7 +12,6 @@ from dotenv import load_dotenv
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.message import Message
 from textual.widgets import Footer, Header, Input, RichLog, Static
 
 from .core import AgentCore, AgentEvent, sanitize_text
@@ -60,13 +61,6 @@ def get_float_env(name, default):
 # ============================================================
 # APPLICATION
 # ============================================================
-
-class AgentProgress(Message):
-
-    def __init__(self, event: AgentEvent):
-        super().__init__()
-        self.event = event
-
 
 class TorxApp(App):
 
@@ -299,7 +293,9 @@ class TorxApp(App):
                 f"Provedor não suportado: {self.provider}"
             )
 
-        self.model = get_env("AGENT_MODEL")
+        self.model = get_env("AGENT_MODEL") or get_env(
+            "LLM_MODEL", "qwen2.5-coder:3b"
+        )
 
         if not self.model:
             raise ValueError(
@@ -327,7 +323,7 @@ class TorxApp(App):
                 "TEMPERATURE deve estar entre 0 e 2."
             )
 
-        self.system_prompt = None
+        self.system_prompt = get_env("AGENT_SYSTEM_PROMPT") or None
 
         self.workspace = Workspace()
         self.tools = Tools(self.workspace)
@@ -495,14 +491,13 @@ class TorxApp(App):
             self.log_agent_event(event)
             return
 
-        self.post_message(AgentProgress(event))
-
-    def on_agent_progress(self, message: AgentProgress):
-
-        if not self.is_running:
-            return
-
-        self.log_agent_event(message.event)
+        # Eventos do agente chegam de uma thread de trabalho. Executamos o log
+        # de forma síncrona no loop da interface para preservar a ordem em
+        # relação à resposta final.
+        try:
+            self.call_from_thread(self.log_agent_event, event)
+        except RuntimeError:
+            pass
 
     def log_agent_event(self, event: AgentEvent):
 
@@ -816,13 +811,12 @@ class TorxApp(App):
         ):
             raise ValueError("start precisa ser um inteiro positivo.")
 
-        if end is not None:
-            if (
-                not isinstance(end, int)
-                or isinstance(end, bool)
-                or end < start
-            ):
-                raise ValueError("end inválido.")
+        if end is not None and (
+            not isinstance(end, int)
+            or isinstance(end, bool)
+            or end < start
+        ):
+            raise ValueError("end inválido.")
 
         content = self.read_text(path)
         lines = content.splitlines()
