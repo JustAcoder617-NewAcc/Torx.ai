@@ -123,9 +123,14 @@ def _fake_python(tmp_path, exit_code=0):
     return bindir, log
 
 
-def _run_launcher(launcher, args, path_prefix, stdin=None):
+def _run_launcher(launcher, args, path_prefix, stdin=None, system_path=True):
     env = dict(os.environ)
-    env["PATH"] = f"{path_prefix}:/usr/bin:/bin"
+    if system_path:
+        env["PATH"] = f"{path_prefix}:/usr/bin:/bin"
+    else:
+        # Only the given directory: guarantees no python3 is reachable, since
+        # system() launches /bin/sh by absolute path and does not need PATH.
+        env["PATH"] = str(path_prefix)
     return subprocess.run(
         [str(launcher), *args],
         input=stdin,
@@ -181,7 +186,9 @@ def test_launcher_menu_reads_choice_from_stdin(launcher, tmp_path):
 
 
 def test_launcher_reports_missing_python(launcher, tmp_path):
-    result = _run_launcher(launcher, ["1"], tmp_path / "empty-path")
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    result = _run_launcher(launcher, ["1"], empty, system_path=False)
 
     assert result.returncode == 127
 
@@ -216,7 +223,9 @@ def test_committed_torxapp_propagates_child_exit_code(tmp_path):
 
 @pytest.mark.xfail(strict=False, reason=_STALE_BINARY_REASON)
 def test_committed_torxapp_reports_missing_python(tmp_path):
-    result = _run_launcher(TORXAPP_BIN, ["1"], tmp_path / "empty-path")
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    result = _run_launcher(TORXAPP_BIN, ["1"], empty, system_path=False)
 
     assert result.returncode == 127
 
