@@ -216,6 +216,16 @@ def test_copy_file_keeps_source(ws):
     assert ws.read("copia.py") == "x = 1\n"
 
 
+def test_copy_file_preserves_source_mode(ws):
+    ws.write("script.sh", "#!/bin/sh\necho ok\n")
+    (ws.root / "script.sh").chmod(0o755)
+
+    ws.copy_file("script.sh", "copia.sh")
+
+    mode = stat.S_IMODE((ws.root / "copia.sh").stat().st_mode)
+    assert mode == 0o755
+
+
 def test_copy_file_refuses_sensitive_destination(ws):
     ws.write("origem.py", "x = 1\n")
 
