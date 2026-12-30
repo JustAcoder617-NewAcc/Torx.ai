@@ -54,11 +54,11 @@ Consulte [`SECURITY.md`](SECURITY.md) para conhecer o processo de divulgação r
 
 ## 📜 Code of Conduct
 
-Todos os participantes devem respeitar nosso:
-
-[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
+Todos os participantes devem manter um comportamento respeitoso e colaborativo.
 
 Comportamentos abusivos, discriminatórios ou prejudiciais não serão tolerados.
+
+> Observação: o repositório ainda não possui um arquivo `CODE_OF_CONDUCT.md` publicado.
 
 ## 🏗️ Development Guidelines
 

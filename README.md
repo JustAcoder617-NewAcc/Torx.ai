@@ -41,6 +41,51 @@ O Torx-Code ainda está em desenvolvimento ativo. Suas funcionalidades, arquitet
 A proposta é evoluir gradualmente para um agente de programação cada vez mais autônomo, versátil e integrado ao ambiente de desenvolvimento.
 
 Mais do que sugerir código, o Torx-Code busca transformar suas ideias em implementações reais.
+
+---
+
+## 🧩 Aplicações
+
+O repositório contém duas aplicações de terminal, além do launcher `TorxApp`.
+
+### Torx-Chat — `Torx_Chat/torx_chat.py`
+
+Chatbot no terminal, com interface Textual, que conversa com o Ollama via `POST /api/chat` em streaming. Na inicialização ele verifica a conexão com `GET /api/tags` e avisa caso o modelo configurado não esteja instalado.
+
+| Comando | Ação |
+|---|---|
+| `/help` | Mostra a lista de comandos |
+| `/clear` | Limpa a tela do chat |
+| `/reset` | Apaga o histórico da conversa |
+| `/model` | Mostra o modelo em uso |
+| `/exit`, `/quit`, `exit`, `quit` | Encerra a aplicação |
+
+Atalhos: `Ctrl+C` sai, `Ctrl+L` limpa a tela e `Ctrl+R` reseta a conversa.
+
+### Torx-Code — `Torx_Coder/torx_coder.py`
+
+Agente de programação no terminal. O workspace é o diretório de onde a aplicação é executada (`Path.cwd()`), e o agente só acessa caminhos relativos dentro dele. Cada tarefa é resolvida em um loop com no máximo `MAX_ITERATIONS` iterações (padrão 10), no qual o modelo escolhe ferramentas, recebe o resultado e continua até concluir.
+
+| Comando | Ação |
+|---|---|
+| `/help` | Mostra a lista de comandos |
+| `/clear` | Limpa o chat e reseta o histórico do agente |
+| `/files` | Atualiza e lista os arquivos do workspace |
+| `/refresh` | Atualiza o explorador de arquivos |
+| `/exit`, `/quit`, `exit` | Encerra a aplicação |
+
+Atalhos: `Ctrl+C` sai, `Ctrl+L` limpa o chat e `Ctrl+R` atualiza a lista de arquivos.
+
+Ferramentas expostas ao agente:
+
+- Leitura e exploração: `list_files`, `list_directory`, `read_file`, `read_lines`, `search_files`, `search_content`, `inspect_file`, `tree_directory`.
+- Escrita e organização: `write_file`, `edit_file`, `delete_file`, `create_directory`, `rename_file`, `copy_file`, `move_file`.
+- Verificação e metadados: `check_python`, `get_file_info`, `get_file_hash`, `compare_files`, `count_lines`.
+
+> Situação atual: as ferramentas `create_directory`, `rename_file`, `copy_file`, `move_file`, `read_lines`, `tree_directory`, `get_file_info`, `get_file_hash`, `compare_files` e `count_lines` estão declaradas no agente, mas falham na execução porque os métodos correspondentes não existem em `Torx_Coder/workspace.py`. O problema está registrado em [`CTO/BACKLOG.md`](CTO/BACKLOG.md).
+
+O agente também bloqueia acesso a diretórios como `.git`, `.venv` e `__pycache__`, a arquivos sensíveis (`.env`, chaves e certificados) e a links simbólicos, e não executa código nem comandos de sistema.
+
 ---
 
 ## ⚙️ Tecnologia
@@ -50,8 +95,12 @@ Atualmente, o Torx utiliza:
 | Tecnologia | Função |
 |---|---|
 | Ollama | Execução local dos modelos de IA |
-| Qwen2.5 | Modelo de linguagem |
-| Modelfile | Personalidade e parâmetros do Torx |
+| Qwen2.5 | Modelo de linguagem do chatbot (`qwen2.5:3b`) |
+| Qwen2.5-Coder | Modelo de linguagem do agente (`qwen2.5-coder:3b`) |
+| Modelfile | Personalidade e parâmetros padrão dos modelos criados no Ollama |
+| Python 3 + Textual/Rich | Interface de terminal do Torx-Chat e do Torx-Code |
+| python-dotenv | Leitura das configurações do arquivo `.env` |
+| requests | Comunicação com a API HTTP do Ollama |
 
 O modelo pode ser executado localmente, sem necessidade de enviar cada conversa para um serviço externo de IA.
 
@@ -65,10 +114,13 @@ Baixe e instale:
 
 https://ollama.com/download
 
-### 2. Baixe o modelo
+### 2. Baixe os modelos
 ```bash
 ollama pull qwen2.5:3b
+ollama pull qwen2.5-coder:3b
 ```
+O `qwen2.5:3b` é a base do chatbot e o `qwen2.5-coder:3b` é a base do agente Torx-Code.
+
 ### 3. Clone o repositório
 
 ```bash
@@ -81,7 +133,17 @@ Entre na pasta:
 cd Torx.ai
 ```
 
-### 4. Crie o modelo Torx
+### 4. Instale as dependências Python
+
+As interfaces do Torx-Chat e do Torx-Code são aplicações de terminal escritas em Python (Textual/Rich) e não rodam apenas com o Ollama.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+### 5. Crie o modelo Torx
 Crie o modelo do Chatbot:
 ```bash
 cd Torx_Configs
@@ -91,8 +153,74 @@ Depois o modelo do Agente:
 ```bash
 ollama create Torx-Coder:latest -f Torx_Coder_Configs
 ```
+Volte para a raiz do projeto antes dos próximos passos:
 
-### 5. Execute o Torx
+```bash
+cd ..
+```
+
+### 6. Configure o arquivo `.env`
+
+Crie um arquivo `.env` na raiz do projeto. As aplicações leem esse arquivo e **não iniciam sem as variáveis obrigatórias**.
+
+```bash
+LLM_PROVIDER=ollama
+LLM_MODEL=qwen2.5:3b
+AGENT_MODEL=qwen2.5-coder:3b
+OLLAMA_BASE_URL=http://localhost:11434
+CHATBOT_NAME=Torx AI
+AGENT_SYSTEM_PROMPT_CHATBOT=Você é o Torx, um assistente de IA local.
+AGENT_SYSTEM_PROMPT=Você é o Torx-Coder, agente de programação da Torx Company.
+TEMPERATURE=0.2
+MAX_TOKENS=2048
+MAX_ITERATIONS=10
+```
+
+| Variável | Usada por | Padrão | Observações |
+|---|---|---|---|
+| `LLM_PROVIDER` | Torx-Chat / Torx-Code | `ollama` | Qualquer valor diferente de `ollama` encerra a aplicação com erro. |
+| `LLM_MODEL` | Torx-Chat / Torx-Code | — | Obrigatória no Torx-Chat; no Torx-Code serve de fallback para `AGENT_MODEL`. |
+| `AGENT_MODEL` | Torx-Code | `qwen2.5-coder:3b` | Tem prioridade sobre `LLM_MODEL` no agente. |
+| `OLLAMA_BASE_URL` | Torx-Chat / Torx-Code | `http://localhost:11434` | URL da API do Ollama. |
+| `CHATBOT_NAME` | Torx-Chat | `Torx AI` | Nome exibido na interface e nas respostas. |
+| `AGENT_SYSTEM_PROMPT_CHATBOT` | Torx-Chat | — | System prompt do chatbot, enviado em todas as requisições. Obrigatória. |
+| `AGENT_SYSTEM_PROMPT_CHABOT` | Torx-Chat | — | Grafia legada aceita como fallback quando `AGENT_SYSTEM_PROMPT_CHATBOT` não existe. |
+| `AGENT_SYSTEM_PROMPT` | Torx-Code | prompt interno do agente | Quando ausente, o agente usa o system prompt padrão definido em `Torx_Coder/core.py`. |
+| `TEMPERATURE` | Torx-Chat / Torx-Code | `0.7` / `0.2` | Precisa estar entre 0 e 2. |
+| `MAX_TOKENS` | Torx-Chat | `2048` | Enviado como `num_predict`; precisa ser positivo. |
+| `MAX_ITERATIONS` | Torx-Code | `10` | Número máximo de iterações do loop do agente; precisa ser positivo. |
+
+> O system prompt e os parâmetros enviados pelas aplicações vêm do `.env`. O `SYSTEM` e os `PARAMETER` do Modelfile valem apenas quando o modelo é executado diretamente com `ollama run`.
+
+### 7. Execute o Torx
+
+Existem três formas de execução:
+
+**Launcher `TorxApp`** (menu no terminal, escolha 1 para Chat e 2 para Coder):
+
+```bash
+./TorxApp
+```
+
+Também é possível passar a opção direto: `./TorxApp 1` ou `./TorxApp 2`.
+
+**Torx-Chat** (chatbot no terminal):
+
+```bash
+python3 Torx_Chat/torx_chat.py
+```
+
+**Torx-Code** (agente de programação):
+
+```bash
+python3 -m Torx_Coder.torx_coder
+```
+
+O `TorxApp` é um binário já compilado, gerado a partir de `Run.c`, e apenas repassa a execução para os comandos Python acima. Por isso as dependências do passo 4 e o `.env` do passo 6 são necessários em qualquer uma das formas.
+
+> O binário `TorxApp` versionado é um executável ELF (Linux). No Windows e no macOS, use diretamente os comandos `python3` acima.
+
+Também é possível conversar com o modelo criado no passo 5 sem a interface, direto pelo Ollama:
 
 ```bash
 ollama run Torx.ai:latest
@@ -100,12 +228,20 @@ ollama run Torx.ai:latest
 
 Pronto! Seu Torx estará funcionando localmente pelo terminal.
 
+### 8. Rodando os testes
+
+```bash
+pip install pytest
+python3 -m pytest -q
+```
+
 ---
 
 ## 🖥️ Requisitos
 
 - Sistema operacional compatível com Ollama.
 - Ollama instalado.
+- Python 3.9 ou superior com `pip` (os workflows de CI usam Python 3.13).
 - Memória RAM suficiente para o modelo escolhido (o dono deste repo usa 8gb e roda o qwen2.5:3b liso com OOM killer as vezes).
 - Espaço em disco para armazenar os modelos.
 
@@ -128,6 +264,7 @@ O desempenho depende do hardware e da quantização do modelo utilizado.
 | Windows | Windows 10 22H2 | Windows 11 64-bit |
 | Linux | Ubuntu 22.04 LTS | Ubuntu 24.04 LTS |
 | macOS | macOS 13 | macOS 14+ |
+
 ---
 
 ## 🎯 Objetivos do projeto
@@ -137,12 +274,12 @@ O Torx está em desenvolvimento e possui planos de expansão.
 Funcionalidades planejadas:
 
 - [ ] Interface gráfica própria.
-- [ ] Interface de chat interativa.
+- [x] Interface de chat interativa.
 - [ ] Memória persistente.
 - [ ] Sistema de Skills.
 - [ ] Integração com ferramentas externas.
 - [ ] Sistema Multi-Agent.
-- [ ] Agente programador.
+- [x] Agente programador.
 - [ ] Agente de pesquisa.
 - [ ] Agente de revisão de código.
 - [ ] Bob.Torx: um assis
@@ -167,7 +304,7 @@ Desenvolvido por [@JustAcoder617-NewAcc](https://github.com/JustAcoder617-NewAcc
 
 ## 📜 Licença
 
-A licença do projeto ainda está sendo definida.
+A licença do projeto ainda está sendo definida. Os termos de uso vigentes enquanto a licença não é publicada estão em [`license.md`](license.md).
 
 ---
 
