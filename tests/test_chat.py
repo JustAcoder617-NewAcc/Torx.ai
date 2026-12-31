@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 import requests
@@ -248,6 +249,8 @@ def test_request_chat_trims_the_history_before_sending(chat_app, monkeypatch):
 
 
 def test_request_chat_rejects_a_stream_that_ends_without_done(chat_app, monkeypatch):
+    chat_app.retry_backoff = 0
+
     class FakeResponse:
         def raise_for_status(self):
             return None
@@ -272,6 +275,8 @@ def test_request_chat_rejects_a_stream_that_ends_without_done(chat_app, monkeypa
 
 
 def test_request_chat_reports_a_corrupt_stream(chat_app, monkeypatch):
+    chat_app.retry_backoff = 0
+
     class FakeResponse:
         def raise_for_status(self):
             return None
@@ -321,3 +326,296 @@ def test_request_chat_closes_the_stream_on_http_error(chat_app, monkeypatch):
     # Sem close() a conexão do stream fica presa no pool a cada erro HTTP.
     assert fake_response.closed
 
+
+
+# ---------------------------------------------------------------------------
+# Retentativas de falhas temporárias (CHAT_MAX_RETRIES / CHAT_RETRY_BACKOFF)
+# ---------------------------------------------------------------------------
+
+def _ok_stream_response(text="Resposta"):
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            return [
+                json.dumps({"message": {"content": text}, "done": True}).encode()
+            ]
+
+        def close(self):
+            return None
+
+    return FakeResponse()
+
+
+def _status_response(status):
+    class FakeResponse:
+        status_code = status
+
+        def raise_for_status(self):
+            raise requests.exceptions.HTTPError(
+                f"{status} Client Error", response=self
+            )
+
+        def iter_lines(self):
+            return []
+
+        def close(self):
+            return None
+
+    return FakeResponse()
+
+
+def test_chat_retry_settings_default_and_env_override(monkeypatch):
+    set_chat_env(monkeypatch)
+    monkeypatch.delenv("CHAT_MAX_RETRIES", raising=False)
+    monkeypatch.delenv("CHAT_RETRY_BACKOFF", raising=False)
+
+    app = TorxChatApp()
+
+    assert app.max_retries == TorxChatApp.MAX_RETRIES
+    assert app.retry_backoff == TorxChatApp.RETRY_BACKOFF_SECONDS
+
+    monkeypatch.setenv("CHAT_MAX_RETRIES", "0")
+    monkeypatch.setenv("CHAT_RETRY_BACKOFF", "0.25")
+
+    app = TorxChatApp()
+
+    assert app.max_retries == 0
+    assert app.retry_backoff == 0.25
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "match"),
+    [
+        ("CHAT_MAX_RETRIES", "-1", "CHAT_MAX_RETRIES"),
+        ("CHAT_MAX_RETRIES", "muitos", "CHAT_MAX_RETRIES"),
+        ("CHAT_RETRY_BACKOFF", "-1", "CHAT_RETRY_BACKOFF"),
+        ("CHAT_RETRY_BACKOFF", "abc", "CHAT_RETRY_BACKOFF"),
+    ],
+)
+def test_chat_retry_settings_reject_invalid_values(monkeypatch, name, value, match):
+    set_chat_env(monkeypatch)
+    monkeypatch.delenv("CHAT_MAX_RETRIES", raising=False)
+    monkeypatch.delenv("CHAT_RETRY_BACKOFF", raising=False)
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValueError, match=match):
+        TorxChatApp()
+
+
+def test_request_chat_retries_a_transient_connection_error(chat_app, monkeypatch):
+    chat_app.retry_backoff = 0
+    responses = [requests.exceptions.ConnectionError("recusada"), _ok_stream_response()]
+
+    def fake_post(*args, **kwargs):
+        response = responses.pop(0)
+
+        if isinstance(response, Exception):
+            raise response
+
+        return response
+
+    monkeypatch.setattr(torx_chat.requests, "post", fake_post)
+
+    answer = asyncio.run(chat_app._request_chat("oi"))
+
+    assert answer == "Resposta"
+    assert chat_app.model_request_retries == 1
+    assert responses == []
+    assert chat_app.messages == [
+        {"role": "user", "content": "oi"},
+        {"role": "assistant", "content": "Resposta"},
+    ]
+
+
+def test_request_chat_retries_a_retryable_http_status(chat_app, monkeypatch):
+    chat_app.retry_backoff = 0
+    responses = [_status_response(503), _ok_stream_response("Depois do 503")]
+
+    monkeypatch.setattr(
+        torx_chat.requests,
+        "post",
+        lambda *args, **kwargs: responses.pop(0),
+    )
+
+    answer = asyncio.run(chat_app._request_chat("oi"))
+
+    assert answer == "Depois do 503"
+    assert chat_app.model_request_retries == 1
+
+
+def test_request_chat_does_not_retry_a_permanent_http_error(chat_app, monkeypatch):
+    chat_app.retry_backoff = 0
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append(1)
+        return _status_response(404)
+
+    monkeypatch.setattr(torx_chat.requests, "post", fake_post)
+
+    with pytest.raises(requests.exceptions.HTTPError):
+        asyncio.run(chat_app._request_chat("oi"))
+
+    assert len(calls) == 1
+    assert chat_app.model_request_retries == 0
+    assert chat_app.messages == []
+
+
+def test_request_chat_retries_a_truncated_stream(chat_app, monkeypatch):
+    chat_app.retry_backoff = 0
+
+    class TruncatedResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            return [b'{"message": {"content": "parcial"}, "done": false}']
+
+        def close(self):
+            return None
+
+    responses = [TruncatedResponse(), _ok_stream_response("Completa")]
+    monkeypatch.setattr(
+        torx_chat.requests,
+        "post",
+        lambda *args, **kwargs: responses.pop(0),
+    )
+
+    assert asyncio.run(chat_app._request_chat("oi")) == "Completa"
+    assert chat_app.model_request_retries == 1
+
+
+def test_request_chat_gives_up_after_the_last_retry(chat_app, monkeypatch):
+    chat_app.max_retries = 2
+    chat_app.retry_backoff = 0
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append(1)
+        return _status_response(500)
+
+    monkeypatch.setattr(torx_chat.requests, "post", fake_post)
+
+    with pytest.raises(requests.exceptions.HTTPError):
+        asyncio.run(chat_app._request_chat("oi"))
+
+    assert len(calls) == 3
+    assert chat_app.model_request_retries == 2
+    # O turno que falhou não pode ficar no histórico da conversa.
+    assert chat_app.messages == []
+
+
+def test_request_chat_backoff_grows_between_attempts(chat_app, monkeypatch):
+    chat_app.max_retries = 2
+    chat_app.retry_backoff = 0.5
+    delays = []
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(torx_chat.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(
+        torx_chat.requests,
+        "post",
+        lambda *args, **kwargs: _status_response(429),
+    )
+
+    with pytest.raises(requests.exceptions.HTTPError):
+        asyncio.run(chat_app._request_chat("oi"))
+
+    assert delays == [0.5, 1.0]
+
+
+def test_transient_errors_are_classified():
+    assert TorxChatApp._is_transient(requests.exceptions.ConnectionError("x"))
+    assert TorxChatApp._is_transient(requests.exceptions.Timeout("x"))
+    assert TorxChatApp._is_transient(requests.exceptions.ChunkedEncodingError("x"))
+    assert TorxChatApp._is_transient(torx_chat._TransientChatError("stream cortado"))
+    assert TorxChatApp._is_transient(_http_error_with_status(503))
+    assert not TorxChatApp._is_transient(_http_error_with_status(404))
+    assert not TorxChatApp._is_transient(RuntimeError("Erro do Ollama: modelo"))
+
+
+def _http_error_with_status(status):
+    class FakeResponse:
+        status_code = status
+
+    return requests.exceptions.HTTPError("erro", response=FakeResponse())
+
+
+def test_retry_warning_is_reported_to_the_ui(chat_app, monkeypatch):
+    chat_app.retry_backoff = 0
+    logs = []
+    statuses = []
+
+    monkeypatch.setattr(TorxChatApp, "is_running", property(lambda self: True))
+    monkeypatch.setattr(
+        chat_app,
+        "write_log",
+        lambda author, message, style="white": logs.append((author, message)),
+    )
+    monkeypatch.setattr(
+        chat_app,
+        "set_status",
+        lambda message, color="green": statuses.append((message, color)),
+    )
+
+    responses = [_status_response(503), _ok_stream_response()]
+    monkeypatch.setattr(
+        torx_chat.requests,
+        "post",
+        lambda *args, **kwargs: responses.pop(0),
+    )
+
+    asyncio.run(chat_app._request_chat("oi"))
+
+    assert len(logs) == 1
+    assert logs[0][0] == "WARNING"
+    assert "tentativa 1/3" in logs[0][1]
+    assert ("RECONNECTING...", "#f59e0b") in statuses
+
+
+def test_empty_values_fall_back_to_the_documented_defaults(monkeypatch):
+    set_chat_env(monkeypatch)
+    for name in (
+        "LLM_PROVIDER",
+        "OLLAMA_BASE_URL",
+        "CHATBOT_NAME",
+        "TEMPERATURE",
+        "MAX_TOKENS",
+        "CHAT_MAX_CONTEXT_CHARS",
+        "CHAT_MAX_RETRIES",
+        "CHAT_RETRY_BACKOFF",
+    ):
+        monkeypatch.setenv(name, "")
+
+    app = TorxChatApp()
+
+    assert app.provider == "ollama"
+    assert app.base_url == "http://localhost:11434"
+    assert app.chatbot_name == "Torx AI"
+    assert app.temperature == 0.7
+    assert app.max_tokens == 2048
+    assert app.max_context_chars == TorxChatApp.MAX_CONTEXT_CHARS
+    assert app.max_retries == TorxChatApp.MAX_RETRIES
+    assert app.retry_backoff == TorxChatApp.RETRY_BACKOFF_SECONDS
+
+
+def test_required_variables_still_fail_when_empty(monkeypatch):
+    set_chat_env(monkeypatch)
+    monkeypatch.setenv("LLM_MODEL", "")
+
+    with pytest.raises(ValueError, match="LLM_MODEL"):
+        TorxChatApp()
+
+    set_chat_env(monkeypatch)
+    monkeypatch.setenv("AGENT_SYSTEM_PROMPT_CHABOT", "")
+
+    with pytest.raises(ValueError, match="AGENT_SYSTEM_PROMPT_CHATBOT"):
+        TorxChatApp()
