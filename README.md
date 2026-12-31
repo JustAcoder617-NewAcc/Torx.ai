@@ -222,7 +222,6 @@ O launcher chama `python3` pelo `PATH`, sem caminho absoluto. Ative o virtualenv
 
 > O binário `TorxApp` versionado é um executável ELF (Linux). No Windows e no macOS, use diretamente os comandos `python3` acima.
 
-> **Binário desatualizado:** o `TorxApp` versionado foi compilado antes das correções do `Run.c` e não propaga o código de saída do processo filho — uma falha ao iniciar o Chat ou o Coder ainda retorna `0` para o shell. Recompile o launcher a partir do fonte para sincronizar o binário:
 >
 > ```bash
 > gcc -O2 -o TorxApp Run.c
