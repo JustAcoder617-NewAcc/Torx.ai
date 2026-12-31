@@ -218,7 +218,15 @@ python3 -m Torx_Coder.torx_coder
 
 O `TorxApp` é um binário já compilado, gerado a partir de `Run.c`, e apenas repassa a execução para os comandos Python acima. Por isso as dependências do passo 4 e o `.env` do passo 6 são necessários em qualquer uma das formas.
 
+O launcher chama `python3` pelo `PATH`, sem caminho absoluto. Ative o virtualenv do passo 4 (`source .venv/bin/activate`) antes de executar `./TorxApp`; caso contrário o processo filho falha com `ModuleNotFoundError` nas dependências do projeto.
+
 > O binário `TorxApp` versionado é um executável ELF (Linux). No Windows e no macOS, use diretamente os comandos `python3` acima.
+
+> **Binário desatualizado:** o `TorxApp` versionado foi compilado antes das correções do `Run.c` e não propaga o código de saída do processo filho — uma falha ao iniciar o Chat ou o Coder ainda retorna `0` para o shell. Recompile o launcher a partir do fonte para sincronizar o binário:
+>
+> ```bash
+> gcc -O2 -o TorxApp Run.c
+> ```
 
 Também é possível conversar com o modelo criado no passo 5 sem a interface, direto pelo Ollama:
 

@@ -1,6 +1,6 @@
 # Torx.ai — CTO Backlog
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 Priority legend: P0 (critical) → P3 (nice to have).
 
@@ -17,7 +17,9 @@ Priority legend: P0 (critical) → P3 (nice to have).
 - (done) `Run.c` estava dessincronizado do binário `TorxApp` publicado: o fonte não
   imprimia o menu ("Diga o que quer fazer: 1/2") e, compilado e executado sem
   argumentos, fazia `strcmp(argv[1], "1")` com `argv[1] == NULL`, terminando em
-  segfault (SIGSEGV). O fonte agora reproduz o comportamento do binário.
+  segfault (SIGSEGV). O fonte agora reproduz o menu do binário e propaga o
+  código de saída do processo filho (`WIFEXITED`/`WEXITSTATUS`). O binário
+  `TorxApp` versionado ainda corresponde ao fonte anterior (ver P1).
 - (done) Remove stdlib packages (`hashlib`, `difflib`) from `requirements.txt` so
   dependency installation, pytest, mypy, Coverage and Dependency Audit succeed.
 - (done) Fix Ruff findings (missing/unused imports, import order, SIM102).
@@ -32,14 +34,20 @@ Priority legend: P0 (critical) → P3 (nice to have).
   end to end against a local clone.
 - (done) Integration test drives `AgentCore.chat` against a stubbed multi-step tool
   sequence with the real `Tools`/`Workspace` (see `tests/test_agent_core.py`).
+- Rebuild the committed `TorxApp` binary from the current `Run.c`. The committed
+  ELF predates the exit-code propagation fix and returns `0` when the child process
+  fails; `tests/test_integration.py` marks this drift with `xfail`. Build with
+  `gcc -O2 -o TorxApp Run.c` and remove the marker.
 - Add `.env.example` with all supported variables and safe defaults.
 
 ## P2
 
-- Increase coverage for `Torx_Coder/tools.py` (~52%) and `Torx_Coder/torx_coder.py`
-  (~50%). Target: exercise file operations and command-result formatting paths.
-- Split `TorxApp` file/editor methods (`read_lines`, `tree_directory`, `compare_files`,
-  `get_file_hash`, ...) into a focused module; `torx_coder.py` is ~989 lines.
+- Raise coverage further in `Torx_Coder/tools.py` (90%) and `Torx_Coder/torx_coder.py`
+  (74%); total is 89% (`pytest --cov=.`). Target: exercise file operations and
+  command-result formatting paths.
+- (done) Split `TorxApp` file/editor methods (`read_lines`, `tree_directory`, `compare_files`,
+  `get_file_hash`, ...) into a focused module — the logic now lives in
+  `Torx_Coder/workspace.py` and `torx_coder.py` is ~755 lines.
 - Consider pinning `ruff`/`mypy` versions in CI for reproducibility.
 - Make the `Coverage` workflow enforce a minimum threshold once coverage is stable.
 
@@ -52,6 +60,7 @@ Priority legend: P0 (critical) → P3 (nice to have).
 ## Known repo observations
 
 - `TorxApp` (repo root) is a prebuilt ELF launcher, not source.
-- `Run.c` is a small C launcher; `TorxApp` is its compiled artifact.
+- `Run.c` is a small C launcher; `TorxApp` is its compiled artifact and is currently
+  older than the source (see P1).
 - The CTO docs directory is excluded by `rebase.sh` sparse-checkout; the files remain
   in git history and on the remote.
