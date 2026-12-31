@@ -202,7 +202,7 @@ O arquivo `.env.example` versionado no repositório lista todas as variáveis co
 | `CHATBOT_NAME` | Torx-Chat | `Torx AI` | Nome exibido na interface e nas respostas. |
 | `AGENT_SYSTEM_PROMPT_CHATBOT` | Torx-Chat | — | System prompt do chatbot, enviado em todas as requisições. Obrigatória. |
 | `AGENT_SYSTEM_PROMPT_CHABOT` | Torx-Chat | — | Grafia legada aceita como fallback quando `AGENT_SYSTEM_PROMPT_CHATBOT` não existe. |
-| `AGENT_SYSTEM_PROMPT` | Torx-Code | — | Lida pela aplicação e repassada ao `AgentCore`, mas o loop atual do agente não envia mensagem de sistema: o prompt que vale é o `SYSTEM` do Modelfile do modelo em uso. |
+| `AGENT_SYSTEM_PROMPT` | Torx-Code | — | System prompt do agente, enviado como mensagem de sistema na primeira posição do histórico. Quando não existe, o agente usa o prompt interno padrão. |
 | `TEMPERATURE` | Torx-Chat / Torx-Code | `0.7` / `0.2` | A mesma variável vale para as duas aplicações; os valores acima são os padrões usados quando ela não existe. Precisa estar entre 0 e 2. |
 | `MAX_TOKENS` | Torx-Chat | `2048` | Enviado como `num_predict`; precisa ser positivo. |
 | `MAX_ITERATIONS` | Torx-Code | `10` | Número máximo de iterações do loop do agente; precisa ser positivo. |
@@ -211,7 +211,7 @@ O arquivo `.env.example` versionado no repositório lista todas as variáveis co
 | `AGENT_MAX_RETRIES` | Torx-Code | `2` | Quantas vezes uma requisição ao modelo é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
 | `AGENT_RETRY_BACKOFF` | Torx-Code | `1.0` | Espera em segundos antes da primeira retentativa; dobra a cada tentativa seguinte (`1.0`, `2.0`, ...). `0` desativa a espera, útil em testes; precisa ser numérico e não negativo. |
 
-> No Torx-Chat o system prompt vem do `.env` e é enviado em todas as requisições. No Torx-Code o loop não envia mensagem de sistema, então o `SYSTEM` do Modelfile do modelo em uso vale também nas interfaces. Os `PARAMETER` do Modelfile valem como padrão do modelo e só são sobrescritos pelas `options` enviadas na requisição.
+> No Torx-Chat o system prompt vem do `.env` e é enviado em todas as requisições. No Torx-Code o `.env` define a mensagem de sistema do histórico, que é enviada na primeira posição de cada requisição; sem `AGENT_SYSTEM_PROMPT` vale o prompt interno do agente. O `SYSTEM` do Modelfile continua valendo como padrão do modelo quando a requisição não envia mensagem de sistema. Os `PARAMETER` do Modelfile valem como padrão do modelo e só são sobrescritos pelas `options` enviadas na requisição.
 
 ### 7. Execute o Torx
 

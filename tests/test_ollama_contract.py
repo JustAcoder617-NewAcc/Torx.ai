@@ -309,7 +309,7 @@ def test_coder_runs_the_tool_loop_over_http(tmp_path, monkeypatch):
 
     assert len(requests) == 2
     first_payload = requests[0]["payload"]
-    assert first_payload["stream"] is False
+    assert first_payload["stream"] is True
     assert first_payload["model"] == agent.model
     assert first_payload["options"] == {"temperature": 0.2}
     assert len(first_payload["tools"]) == len(agent.tool_definitions)

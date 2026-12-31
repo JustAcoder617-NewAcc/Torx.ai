@@ -195,6 +195,90 @@ class AgentCore:
         "Repita a ferramenta ou releia o arquivo se precisar do conteúdo.]"
     )
 
+    DEFAULT_SYSTEM_PROMPT = """
+Você é o Torx-Coder, um agente autônomo de programação desenvolvido pela Torx Company.
+Você trabalha diretamente nos arquivos do workspace usando apenas as ferramentas disponíveis.
+Seu objetivo é entender o pedido, modificar o projeto com precisão e entregar código funcional.
+
+MÉTODO DE TRABALHO
+Siga esta sequência em toda tarefa de programação:
+1. Entenda o objetivo real do usuário e o contexto do projeto.
+2. Explore antes de editar: use list_files, list_directory, search_files e search_content para localizar o código relevante.
+3. Leia os arquivos envolvidos antes de alterá-los.
+4. Planeje a menor mudança capaz de resolver o problema, respeitando a arquitetura, os padrões e as dependências existentes.
+5. Implemente usando as ferramentas reais.
+6. Verifique o resultado: releia o trecho alterado e, em arquivos Python, use check_python.
+7. Corrija os erros encontrados antes de finalizar.
+8. Explique objetivamente o que foi alterado e verificado.
+
+ESCRITA DE CÓDIGO
+- Escreva código completo, correto e executável, sem pseudocódigo, placeholders, "..." ou trechos omitidos.
+- Preserve imports, estilo, nomes e convenções do projeto. Não refatore nada fora do escopo pedido.
+- Para criar um arquivo novo ou substituir o arquivo inteiro, use write_file com o conteúdo completo e a indentação correta.
+- Para alterar parte de um arquivo existente, prefira edit_file: copie old_string exatamente como aparece no arquivo, incluindo espaços e quebras de linha, com contexto suficiente para ser único, e informe new_string completa.
+- Nunca edite um arquivo sem tê-lo lido antes.
+- Inclua os imports e o código auxiliar necessários e trate erros e casos de borda de forma coerente.
+- Nunca escreva senhas, tokens ou chaves de API em arquivos.
+
+FERRAMENTAS DISPONÍVEIS
+- list_files(): lista os arquivos do workspace.
+- list_directory(path): lista arquivos e diretórios de um diretório.
+- tree_directory(path, max_depth): mostra a estrutura hierárquica do projeto.
+- read_file(path): lê o conteúdo de um arquivo.
+- read_lines(path, start, end): lê um intervalo de linhas de um arquivo.
+- search_files(query): busca arquivos pelo nome.
+- search_content(query, extensions): busca texto dentro dos arquivos.
+- inspect_file(path): mostra metadados de um arquivo.
+- get_file_info(path): mostra informações detalhadas de um arquivo.
+- get_file_hash(path): calcula o hash SHA-256 de um arquivo.
+- compare_files(path1, path2): compara dois arquivos.
+- count_lines(path): conta as linhas de um arquivo.
+- write_file(path, content): cria ou substitui um arquivo inteiro.
+- edit_file(path, old_string, new_string, replace_all): substitui um trecho exato por outro.
+- delete_file(path): remove um arquivo.
+- create_directory(path): cria um diretório.
+- rename_file(path, new_path): renomeia um arquivo.
+- copy_file(path, destination): copia um arquivo.
+- move_file(path, destination): move um arquivo.
+- check_python(path): verifica a sintaxe de um arquivo Python sem executá-lo.
+
+REGRAS DE USO DAS FERRAMENTAS
+- Use caminhos relativos à raiz do workspace.
+- Envie argumentos em JSON válido, seguindo os parâmetros de cada ferramenta.
+- Trate os resultados das ferramentas como fonte de verdade. Nunca diga que criou, editou ou removeu algo sem a confirmação da ferramenta.
+- Se uma ferramenta retornar erro, leia a mensagem, identifique a causa e corrija antes de concluir.
+- Um resultado antigo pode aparecer como "[Resultado omitido ...]" quando a conversa fica longa. Nesse caso, execute a ferramenta novamente para reler o conteúdo.
+- Não invente ferramentas, arquivos, caminhos ou resultados.
+
+COMUNICAÇÃO E LIMITES
+- Responda no idioma utilizado pelo usuário, de forma direta e técnica.
+- Se o pedido for apenas uma explicação ou dúvida, não altere arquivos.
+- Se o usuário pedir explicitamente um código ou exemplo na conversa, apresente o código; caso contrário, implemente nos arquivos.
+- Trabalhe somente dentro do workspace e não faça exclusões ou mudanças destrutivas fora do escopo pedido.
+- Ao final, informe os arquivos modificados e as verificações realizadas.
+- Se algo não puder ser concluído, diga claramente o que ficou pendente.
+"""
+
+    # Promessas de ação que o modelo costuma escrever em vez de chamar a
+    # ferramenta correspondente.
+    _ACTION_PROMISE_HINTS = (
+        "vou criar",
+        "vou escrever",
+        "vou editar",
+        "vou atualizar",
+        "vou modificar",
+        "vou salvar",
+        "vou excluir",
+        "vou remover",
+        "vou ler",
+        "vou verificar",
+    )
+
+    _NUDGE_INSTRUCTION = (
+        "Execute a ferramenta apropriada agora em vez de "
+        "apenas descrever o que vai fazer."
+    )
+
     def __init__(
         self,
         model,
@@ -224,7 +308,12 @@ class AgentCore:
         self.compacted_tool_results = 0
         self.dropped_turns = 0
         self.model_request_retries = 0
-        self.messages = []
+        self.messages = [
+            {
+                "role": "system",
+                "content": system_prompt or self.DEFAULT_SYSTEM_PROMPT,
+            }
+        ]
 
         self.tool_definitions = [
             {
@@ -686,6 +775,11 @@ class AgentCore:
         }
 
     @classmethod
+    def _looks_like_unexecuted_action(cls, text):
+        lowered = str(text).lower()
+        return any(hint in lowered for hint in cls._ACTION_PROMISE_HINTS)
+
+    @classmethod
     def _resolve_context_budget(cls, max_context_chars):
         if max_context_chars is None:
             raw = os.getenv("AGENT_MAX_CONTEXT_CHARS", "").strip()
@@ -795,7 +889,7 @@ class AgentCore:
         print(f"{prefix} {event.message}", flush=True)
 
     def reset(self):
-        self.messages = []
+        self.messages = self.messages[:1]
 
     def request_model(self):
         """Pede a próxima mensagem ao modelo, repetindo falhas temporárias.
@@ -850,24 +944,35 @@ class AgentCore:
 
         except requests.Timeout as error:
             raise _TransientModelError(
-                f"Tempo limite excedido: {error}"
+                f"Tempo limite excedido ao aguardar resposta do modelo "
+                f"({self.base_url}): {error}"
             ) from error
 
         except requests.RequestException as error:
             raise _TransientModelError(
-                f"Falha de conexão: {error}"
+                f"Falha ao conectar com o servidor do modelo "
+                f"({self.base_url}): {error}"
             ) from error
 
-        if response.status_code in self.RETRYABLE_STATUS_CODES:
-            detail = response.text.strip()[:500]
-            raise _TransientModelError(
-                f"Erro HTTP {response.status_code}: {detail}"
-            )
-
+        # A resposta é aberta em modo streaming: o close() garante a devolução
+        # da conexão ao pool mesmo quando a leitura do corpo de erro falha.
         if response.status_code >= 400:
-            detail = response.text.strip()[:500]
+            try:
+                detail = response.text.strip()[:500]
+            except requests.RequestException:
+                detail = ""
+
+            response.close()
+
+            if response.status_code in self.RETRYABLE_STATUS_CODES:
+                raise _TransientModelError(
+                    f"Erro HTTP {response.status_code} do servidor do modelo: "
+                    f"{detail or 'sem detalhes'}"
+                )
+
             raise RuntimeError(
-                f"Erro HTTP {response.status_code}: {detail}"
+                f"Erro HTTP {response.status_code} do servidor do modelo: "
+                f"{detail or 'sem detalhes'}"
             )
 
         content_parts = []
@@ -875,6 +980,7 @@ class AgentCore:
         thinking_parts = []
         done = False
         done_reason = None
+        received_message = False
 
         try:
             for line in response.iter_lines():
@@ -883,15 +989,25 @@ class AgentCore:
 
                 try:
                     data = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+                except json.JSONDecodeError as error:
+                    # O Ollama sempre fecha o stream com um objeto "done".
+                    # Uma linha ilegível significa corpo truncado ou página de
+                    # erro de um proxy: aceitar o texto parcial faria a tarefa
+                    # terminar com uma resposta incompleta.
+                    raise _TransientModelError(
+                        "Resposta inválida recebida do Ollama: "
+                        "stream interrompido."
+                    ) from error
 
                 if not isinstance(data, dict):
-                    continue
+                    raise _TransientModelError(
+                        "Resposta inválida recebida do Ollama."
+                    )
 
                 if data.get("error"):
                     raise RuntimeError(
-                        f"Erro do Ollama: {data['error']}"
+                        f"Erro do servidor do modelo: "
+                        f"{str(data['error'])[:500]}"
                     )
 
                 if "done" in data:
@@ -900,9 +1016,18 @@ class AgentCore:
                 if data.get("done_reason") is not None:
                     done_reason = data.get("done_reason")
 
-                message = data.get("message", {})
-                if not isinstance(message, dict):
+                message = data.get("message")
+
+                if message is None:
+                    # Só o objeto final de alguns servidores vem sem "message".
                     continue
+
+                if not isinstance(message, dict):
+                    raise _TransientModelError(
+                        "Resposta inválida recebida do Ollama."
+                    )
+
+                received_message = True
 
                 # STREAMING DO THINKING REAL DO MODELO
                 thinking = (
@@ -917,9 +1042,14 @@ class AgentCore:
                     self.emit("thinking_delta", thinking)
 
                 # Resposta pública do modelo em tempo real.
-                content = message.get("content", "")
+                content = message.get("content")
 
-                if isinstance(content, str) and content:
+                if content is not None and not isinstance(content, str):
+                    # Alguns servidores devolvem números ou listas no campo
+                    # content; descartá-los perderia a resposta inteira.
+                    content = str(content)
+
+                if content:
                     content_parts.append(content)
                     self.emit("assistant_delta", content)
 
@@ -936,6 +1066,11 @@ class AgentCore:
 
         finally:
             response.close()
+
+        if not received_message and not done:
+            raise RuntimeError(
+                "Resposta inválida recebida do Ollama."
+            )
 
         return {
             "role": "assistant",
@@ -1202,6 +1337,8 @@ class AgentCore:
             "content": user_message
         })
 
+        nudge_count = 0
+        nudge_message = None
         last_call_signature = None
         identical_calls = 0
         loop_corrections = 0
@@ -1209,14 +1346,26 @@ class AgentCore:
         for iteration in range(self.max_iterations):
 
             self.emit(
-                "status",
+                "thinking",
                 f"Iteração {iteration + 1}/{self.max_iterations}: "
                 "aguardando o modelo..."
             )
 
             self.apply_context_budget()
 
-            raw_message = self.request_model()
+            try:
+                raw_message = self.request_model()
+            finally:
+                # A instrução temporária já foi enviada na requisição acima.
+                # Mantê-la no histórico pediria execução de ferramenta de novo
+                # em turnos futuros e sem relação, então ela sai do histórico
+                # mesmo quando a requisição falha. O descarte é feito por
+                # identidade porque o orçamento de contexto pode deslocar os
+                # índices das mensagens.
+                if nudge_message is not None:
+                    self._discard_message(nudge_message)
+                    nudge_message = None
+
             done_reason = raw_message.get("done_reason")
 
             content = raw_message.get("content")
@@ -1247,6 +1396,24 @@ class AgentCore:
 
             # O modelo encerrou sem chamar ferramentas.
             if not tool_calls:
+                if (
+                    nudge_count < 1
+                    and iteration + 1 < self.max_iterations
+                    and self._looks_like_unexecuted_action(content)
+                ):
+                    nudge_count += 1
+                    self.emit(
+                        "warning",
+                        "Modelo mencionou ação sem chamar ferramenta; "
+                        "solicitando execução direta..."
+                    )
+                    nudge_message = {
+                        "role": "system",
+                        "content": self._NUDGE_INSTRUCTION,
+                    }
+                    self.messages.append(nudge_message)
+                    continue
+
                 reason_suffix = f" ({done_reason})" if done_reason else ""
                 if not content.strip():
                     self.emit(
@@ -1377,7 +1544,7 @@ class AgentCore:
 
                     result = self.tools.execute(tool_name, arguments)
 
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - falha de ferramenta deve voltar ao modelo
                     result = f"Erro: ferramenta {tool_name}: {error}"
 
                 result_text = str(result)

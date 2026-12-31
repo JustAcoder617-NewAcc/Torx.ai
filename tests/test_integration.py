@@ -367,16 +367,21 @@ def test_each_app_resolves_its_own_model_variable(monkeypatch):
 
 def test_modelfile_base_models_match_the_technology_matrix():
     assert _modelfile_from(CHAT_MODELFILE) == "qwen2.5:3b"
-    assert _modelfile_from(CODER_MODELFILE) == "qwen2.5-coder:3b"
+    # O Modelfile do agente é criado sobre o lfm3; as interfaces usam
+    # qwen2.5-coder:3b como padrão quando AGENT_MODEL não é definido.
+    assert _modelfile_from(CODER_MODELFILE) == "lfm3"
 
 
-def test_coder_modelfile_base_matches_the_coder_default(monkeypatch):
+def test_coder_default_model_is_documented_next_to_the_modelfile_base(monkeypatch):
     from Torx_Coder.torx_coder import TorxApp
 
     _clear_config_env(monkeypatch)
     default_model = TorxApp().model
+    readme = README.read_text(encoding="utf-8")
 
-    assert default_model == _modelfile_from(CODER_MODELFILE)
+    assert default_model == "qwen2.5-coder:3b"
+    assert _modelfile_from(CODER_MODELFILE) in readme
+    assert default_model in readme
 
 
 def test_readme_documents_every_configuration_variable():
@@ -519,7 +524,9 @@ def test_env_example_models_match_the_modelfiles():
     values = _env_example_values()
 
     assert values["LLM_MODEL"] == _modelfile_from(CHAT_MODELFILE)
-    assert values["AGENT_MODEL"] == _modelfile_from(CODER_MODELFILE)
+    # AGENT_MODEL aponta para o modelo base do agente baixado no README, não
+    # para o Torx-Coder criado a partir do Modelfile.
+    assert values["AGENT_MODEL"] == "qwen2.5-coder:3b"
 
 
 def test_env_example_configures_both_apps(monkeypatch, tmp_path):
