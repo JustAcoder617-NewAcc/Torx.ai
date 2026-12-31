@@ -70,6 +70,9 @@ class TorxChatApp(App):
     TITLE = "Torx AI"
     SUB_TITLE = "Chatbot Local"
 
+    MAX_CONTEXT_CHARS = 24000
+    KEEP_RECENT_MESSAGES = 2
+
     CSS = """
     Screen {
         background: #0b0f19;
@@ -189,6 +192,10 @@ class TorxChatApp(App):
 
         self.temperature = get_float_env("TEMPERATURE", 0.7)
         self.max_tokens = get_int_env("MAX_TOKENS", 2048)
+        self.max_context_chars = get_int_env(
+            "CHAT_MAX_CONTEXT_CHARS",
+            self.MAX_CONTEXT_CHARS
+        )
 
         if self.provider != "ollama":
             raise RuntimeError(
@@ -224,6 +231,11 @@ class TorxChatApp(App):
         if self.max_tokens <= 0:
             raise ValueError(
                 "MAX_TOKENS deve ser positivo."
+            )
+
+        if self.max_context_chars <= 0:
+            raise ValueError(
+                "CHAT_MAX_CONTEXT_CHARS deve ser positivo."
             )
 
 
@@ -543,6 +555,42 @@ class TorxChatApp(App):
 
         self.messages = []
 
+    def history_size(self):
+
+        size = len(self.system_prompt)
+
+        return size + sum(
+            len(str(message.get("content", "")))
+            for message in self.messages
+        )
+
+    def trim_history(self):
+        """Descarta as mensagens mais antigas quando o histórico cresce demais.
+
+        Sem esse limite o histórico poderia passar da janela do modelo e o
+        Ollama responderia com erro no meio da conversa. A resposta que ficou
+        órfã do turno removido também é descartada, para o histórico sempre
+        começar em uma mensagem do usuário.
+        """
+
+        dropped = 0
+
+        while (
+            len(self.messages) > self.KEEP_RECENT_MESSAGES
+            and self.history_size() > self.max_context_chars
+        ):
+            del self.messages[0]
+            dropped += 1
+
+            while (
+                len(self.messages) > 1
+                and self.messages[0].get("role") == "assistant"
+            ):
+                del self.messages[0]
+                dropped += 1
+
+        return dropped
+
     # ========================================================
     # RECEBER MENSAGENS
     # ========================================================
@@ -738,6 +786,8 @@ class TorxChatApp(App):
         }
 
         self.messages.append(user_message)
+
+        self.trim_history()
 
         # SYSTEM PROMPT DO .ENV
         # É ENVIADO EM TODAS AS REQUISIÇÕES.

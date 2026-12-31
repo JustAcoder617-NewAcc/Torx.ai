@@ -630,6 +630,195 @@ def test_nudge_instruction_is_removed_from_history(mock_post):
     )
 
 
+# ---------------------------------------------------------------------------
+# Orçamento de contexto (AGENT_MAX_CONTEXT_CHARS)
+# ---------------------------------------------------------------------------
+
+def _tool_message(content, tool_name="read_file"):
+    return {"role": "tool", "tool_name": tool_name, "content": content}
+
+
+def test_context_budget_defaults_and_env_override(monkeypatch):
+    monkeypatch.delenv("AGENT_MAX_CONTEXT_CHARS", raising=False)
+    assert make_agent().max_context_chars == AgentCore.MAX_CONTEXT_CHARS
+
+    monkeypatch.setenv("AGENT_MAX_CONTEXT_CHARS", "1500")
+    assert make_agent().max_context_chars == 1500
+
+    monkeypatch.setenv("AGENT_MAX_CONTEXT_CHARS", "abc")
+    with pytest.raises(ValueError, match="AGENT_MAX_CONTEXT_CHARS"):
+        make_agent()
+
+
+def test_context_budget_rejects_invalid_explicit_values(monkeypatch):
+    monkeypatch.delenv("AGENT_MAX_CONTEXT_CHARS", raising=False)
+
+    with pytest.raises(ValueError, match="positivo"):
+        make_agent(max_context_chars=0)
+
+    with pytest.raises(TypeError):
+        make_agent(max_context_chars="1000")
+
+
+def test_message_size_counts_content_and_tool_call_arguments():
+    agent = make_agent()
+
+    assert agent._message_size({"role": "tool", "content": "x" * 10}) == 10
+    assert agent._message_size({"role": "assistant", "content": None}) == 0
+
+    with_calls = agent._message_size(
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"function": {"name": "read_file", "arguments": {"p": "y" * 100}}}
+            ],
+        }
+    )
+
+    assert with_calls >= 100
+
+
+def test_context_budget_compacts_old_tool_results():
+    agent = make_agent()
+    agent.messages.append({"role": "user", "content": "tarefa"})
+
+    for index in range(5):
+        agent.messages.append(_tool_message(f"saida-{index}-" + "x" * 200))
+
+    # Espaço para apenas dois resultados antigos serem compactados.
+    agent.max_context_chars = agent.history_size() - 300
+
+    compacted = agent.apply_context_budget()
+
+    tool_messages = [m for m in agent.messages if m["role"] == "tool"]
+
+    assert compacted == 2
+    assert agent.compacted_tool_results == 2
+    assert len(tool_messages) == 5
+    assert all(
+        m["content"].startswith(AgentCore.COMPACTED_TOOL_RESULT_PREFIX)
+        for m in tool_messages[:2]
+    )
+    assert [m["content"][:8] for m in tool_messages[2:]] == [
+        "saida-2-",
+        "saida-3-",
+        "saida-4-",
+    ]
+
+
+def test_context_budget_does_not_recompact_a_placeholder():
+    agent = make_agent()
+    agent.messages.append({"role": "user", "content": "tarefa"})
+
+    for index in range(5):
+        agent.messages.append(_tool_message(f"saida-{index}-" + "x" * 200))
+
+    agent.max_context_chars = agent.history_size() - 300
+    agent.apply_context_budget()
+
+    assert agent.apply_context_budget() == 0
+    assert agent.compacted_tool_results == 2
+
+
+def test_context_budget_drops_old_turns_and_keeps_the_current_one():
+    agent = make_agent()
+    agent.messages.append({"role": "user", "content": "tarefa antiga"})
+    agent.messages.append({"role": "assistant", "content": "y" * 500})
+    agent.messages.append({"role": "user", "content": "tarefa atual"})
+    agent.messages.append({"role": "assistant", "content": "feito"})
+
+    agent.max_context_chars = agent.history_size() - 100
+
+    assert agent.apply_context_budget() >= 1
+    assert agent.dropped_turns == 1
+    assert agent.messages[0]["role"] == "system"
+    assert [m["role"] for m in agent.messages[1:]] == ["user", "assistant"]
+    assert agent.messages[1]["content"] == "tarefa atual"
+
+
+def test_context_budget_never_drops_the_current_turn():
+    agent = make_agent()
+    agent.messages.append({"role": "user", "content": "tarefa " + "z" * 2000})
+    agent.messages.append(_tool_message("w" * 2000))
+
+    agent.max_context_chars = 100
+    agent.apply_context_budget()
+
+    assert [m["role"] for m in agent.messages] == ["system", "user", "tool"]
+
+
+def test_context_budget_is_a_noop_below_the_limit():
+    agent = make_agent()
+    agent.messages.append({"role": "user", "content": "oi"})
+    agent.messages.append(_tool_message("ok"))
+
+    agent.max_context_chars = agent.history_size()
+
+    assert agent.apply_context_budget() == 0
+    assert agent.compacted_tool_results == 0
+    assert agent.dropped_turns == 0
+
+
+@patch.object(requests, "post")
+def test_chat_compacts_history_when_it_exceeds_the_budget(mock_post):
+    tools = FakeTools(result="x" * 400)
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": "", '
+        '"tool_calls": [{"function": {"name": "list_files", "arguments": {}}}]}}'
+    )
+
+    events = []
+    agent = make_agent(tools=tools, max_iterations=6, on_event=events.append)
+    agent.max_context_chars = agent.history_size() + 1200
+
+    agent.chat("liste tudo")
+
+    assert agent.compacted_tool_results > 0
+    assert any(
+        event.kind == "warning" and "Histórico acima de" in event.message
+        for event in events
+    )
+    # O resultado mais recente continua completo para o próximo passo.
+    assert agent.messages[-1]["role"] == "tool"
+    assert agent.messages[-1]["content"] == "x" * 400
+    assert agent.messages[0]["role"] == "system"
+
+
+@patch.object(requests, "post")
+def test_nudge_instruction_is_removed_even_after_context_trimming(mock_post):
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Vou criar o arquivo."}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Feito."}}'
+        ),
+    ]
+
+    events = []
+    agent = make_agent(max_iterations=3, on_event=events.append)
+    agent.messages.append({"role": "user", "content": "pedido antigo"})
+    agent.messages.append({"role": "assistant", "content": "y" * 2000})
+
+    # Cabe até o turno atual; a instrução temporária estoura o orçamento e
+    # força o descarte do turno antigo na iteração seguinte.
+    agent.max_context_chars = (
+        agent.history_size()
+        + len("crie algo")
+        + len(AgentCore._NUDGE_INSTRUCTION)
+        - 1
+    )
+
+    assert agent.chat("crie algo") == "Feito."
+    assert agent.dropped_turns == 1
+    assert agent.messages[0]["role"] == "system"
+    assert all(
+        AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
+        for message in agent.messages
+    )
+
+
 @patch.object(requests, "post")
 def test_nudge_instruction_is_removed_when_the_request_fails(mock_post):
     mock_post.side_effect = [

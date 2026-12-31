@@ -88,6 +88,14 @@ class AgentCore:
 
     MAX_TOOL_RESULT_CHARS = 12000
     MAX_PREVIEW_CHARS = 240
+    MAX_CONTEXT_CHARS = 60000
+    KEEP_RECENT_TOOL_RESULTS = 3
+    COMPACTED_TOOL_RESULT_PREFIX = "[Resultado omitido"
+    COMPACTED_TOOL_RESULT_TEMPLATE = (
+        COMPACTED_TOOL_RESULT_PREFIX
+        + " para economizar contexto: {size} caracteres. "
+        "Repita a ferramenta ou releia o arquivo se precisar do conteúdo.]"
+    )
 
     DEFAULT_SYSTEM_PROMPT = """
 Você é o Torx-Coder, um agente autônomo de programação desenvolvido pela Torx Company.
@@ -141,6 +149,7 @@ REGRAS DE USO DAS FERRAMENTAS
 - Envie argumentos em JSON válido, seguindo os parâmetros de cada ferramenta.
 - Trate os resultados das ferramentas como fonte de verdade. Nunca diga que criou, editou ou removeu algo sem a confirmação da ferramenta.
 - Se uma ferramenta retornar erro, leia a mensagem, identifique a causa e corrija antes de concluir.
+- Um resultado antigo pode aparecer como "[Resultado omitido ...]" quando a conversa fica longa. Nesse caso, execute a ferramenta novamente para reler o conteúdo.
 - Não invente ferramentas, arquivos, caminhos ou resultados.
 
 COMUNICAÇÃO E LIMITES
@@ -179,7 +188,8 @@ COMUNICAÇÃO E LIMITES
         temperature=0.2,
         system_prompt=None,
         on_event=None,
-        timeout=180
+        timeout=180,
+        max_context_chars=None
     ):
         _load_dotenv()
         env_model = os.getenv("AGENT_MODEL")
@@ -190,6 +200,9 @@ COMUNICAÇÃO E LIMITES
         self.temperature = temperature
         self.on_event = on_event
         self.timeout = timeout
+        self.max_context_chars = self._resolve_context_budget(max_context_chars)
+        self.compacted_tool_results = 0
+        self.dropped_turns = 0
         self.messages = [
             {
                 "role": "system",
@@ -662,6 +675,31 @@ COMUNICAÇÃO E LIMITES
         lowered = str(text).lower()
         return any(hint in lowered for hint in cls._ACTION_PROMISE_HINTS)
 
+    @classmethod
+    def _resolve_context_budget(cls, max_context_chars):
+        if max_context_chars is None:
+            raw = os.getenv("AGENT_MAX_CONTEXT_CHARS", "").strip()
+
+            if not raw:
+                return cls.MAX_CONTEXT_CHARS
+
+            try:
+                max_context_chars = int(raw)
+            except ValueError as error:
+                raise ValueError(
+                    "AGENT_MAX_CONTEXT_CHARS deve ser um número inteiro válido."
+                ) from error
+
+        if isinstance(max_context_chars, bool) or not isinstance(
+            max_context_chars, int
+        ):
+            raise TypeError("O limite de contexto precisa ser um inteiro.")
+
+        if max_context_chars <= 0:
+            raise ValueError("O limite de contexto precisa ser positivo.")
+
+        return max_context_chars
+
     @staticmethod
     def _sanitize(value):
         return sanitize_text(value)
@@ -839,6 +877,150 @@ COMUNICAÇÃO E LIMITES
     def _is_error_result(result):
         return str(result).lstrip().lower().startswith("erro:")
 
+    @staticmethod
+    def _message_role(message):
+        return message.get("role") if isinstance(message, dict) else None
+
+    @staticmethod
+    def _message_size(message):
+        content = message.get("content") if isinstance(message, dict) else None
+        size = len(content) if isinstance(content, str) else 0
+
+        tool_calls = message.get("tool_calls") if isinstance(message, dict) else None
+
+        if isinstance(tool_calls, list):
+            size += len(json.dumps(tool_calls, ensure_ascii=False, default=str))
+
+        return size
+
+    def history_size(self):
+        return sum(self._message_size(message) for message in self.messages)
+
+    def _compact_old_tool_results(self):
+        """Troca o conteúdo de resultados antigos por um marcador curto.
+
+        As últimas `KEEP_RECENT_TOOL_RESULTS` saídas são preservadas porque são
+        as que o modelo está usando no passo atual.
+        """
+
+        indexes = [
+            index
+            for index, message in enumerate(self.messages)
+            if self._message_role(message) == "tool"
+        ]
+
+        total = self.history_size()
+        compacted = 0
+
+        for index in indexes[: -self.KEEP_RECENT_TOOL_RESULTS]:
+            if total <= self.max_context_chars:
+                break
+
+            message = self.messages[index]
+            content = message.get("content")
+
+            if not isinstance(content, str):
+                continue
+
+            if content.startswith(self.COMPACTED_TOOL_RESULT_PREFIX):
+                continue
+
+            placeholder = self.COMPACTED_TOOL_RESULT_TEMPLATE.format(
+                size=len(content)
+            )
+
+            if len(placeholder) >= len(content):
+                continue
+
+            message["content"] = placeholder
+            total -= len(content) - len(placeholder)
+            compacted += 1
+
+        self.compacted_tool_results += compacted
+
+        return compacted
+
+    def _turn_spans(self):
+        """Intervalos [início, fim) de cada turno do usuário no histórico."""
+        spans = []
+        index = 1
+
+        while index < len(self.messages):
+            start = index
+            index += 1
+
+            while (
+                index < len(self.messages)
+                and self._message_role(self.messages[index]) != "user"
+            ):
+                index += 1
+
+            spans.append((start, index))
+
+        return spans
+
+    def _drop_oldest_turn(self):
+        spans = self._turn_spans()
+
+        # O último turno é a tarefa em andamento e nunca pode ser descartado.
+        if len(spans) < 2:
+            return False
+
+        start, end = spans[0]
+        del self.messages[start:end]
+        self.dropped_turns += 1
+
+        return True
+
+    def apply_context_budget(self):
+        """Reduz o histórico quando ele passa de `max_context_chars`.
+
+        Primeiro compacta resultados antigos de ferramentas (mantendo a
+        estrutura da conversa) e só depois descarta turnos antigos inteiros,
+        nunca o turno atual. A mensagem de sistema é sempre preservada.
+        """
+
+        if len(self.messages) <= 1 or self.history_size() <= self.max_context_chars:
+            return 0
+
+        compacted = self._compact_old_tool_results()
+        dropped = 0
+
+        while (
+            self.history_size() > self.max_context_chars
+            and self._drop_oldest_turn()
+        ):
+            dropped += 1
+
+        actions = []
+
+        if compacted:
+            actions.append(
+                f"{compacted} resultado(s) de ferramenta compactado(s)"
+            )
+
+        if dropped:
+            actions.append(f"{dropped} turno(s) antigo(s) descartado(s)")
+
+        if actions:
+            self.emit(
+                "warning",
+                "Histórico acima de "
+                f"{self.max_context_chars} caracteres; "
+                + " e ".join(actions)
+                + "."
+            )
+
+        return compacted + dropped
+
+    def _discard_message(self, message):
+        for index, current in enumerate(self.messages):
+            if current is message:
+                del self.messages[index]
+                return True
+
+        return False
+
     def _append_tool_message(self, tool_name, content):
         self.messages.append({
             "role": "tool",
@@ -854,7 +1036,7 @@ COMUNICAÇÃO E LIMITES
         })
 
         nudge_count = 0
-        nudge_index = None
+        nudge_message = None
 
         for iteration in range(self.max_iterations):
 
@@ -864,16 +1046,19 @@ COMUNICAÇÃO E LIMITES
                 "analisando o próximo passo..."
             )
 
+            self.apply_context_budget()
+
             try:
                 message = self.request_model()
             finally:
                 # Temporary instruction: the model already received it in the
                 # request above. Keeping it in the history would ask for tool
                 # execution again in later, unrelated turns — so it is removed
-                # even when the request fails.
-                if nudge_index is not None:
-                    del self.messages[nudge_index]
-                    nudge_index = None
+                # even when the request fails. It is located by identity
+                # because the context budget can shift message indexes.
+                if nudge_message is not None:
+                    self._discard_message(nudge_message)
+                    nudge_message = None
 
             message.setdefault("role", "assistant")
 
@@ -905,11 +1090,11 @@ COMUNICAÇÃO E LIMITES
                         "Modelo mencionou ação sem chamar ferramenta; "
                         "solicitando execução direta..."
                     )
-                    self.messages.append({
+                    nudge_message = {
                         "role": "system",
                         "content": self._NUDGE_INSTRUCTION,
-                    })
-                    nudge_index = len(self.messages) - 1
+                    }
+                    self.messages.append(nudge_message)
                     continue
 
                 self.emit("final", "Tarefa finalizada.")

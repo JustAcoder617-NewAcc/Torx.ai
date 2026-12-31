@@ -156,3 +156,92 @@ def test_missing_system_prompt_error_names_documented_variable(monkeypatch):
 
     with pytest.raises(ValueError, match="AGENT_SYSTEM_PROMPT_CHATBOT"):
         TorxChatApp()
+
+
+# ---------------------------------------------------------------------------
+# Orçamento de contexto (CHAT_MAX_CONTEXT_CHARS)
+# ---------------------------------------------------------------------------
+
+def test_chat_context_budget_default_and_override(monkeypatch):
+    set_chat_env(monkeypatch)
+    monkeypatch.delenv("CHAT_MAX_CONTEXT_CHARS", raising=False)
+
+    assert TorxChatApp().max_context_chars == TorxChatApp.MAX_CONTEXT_CHARS
+
+    monkeypatch.setenv("CHAT_MAX_CONTEXT_CHARS", "900")
+    assert TorxChatApp().max_context_chars == 900
+
+    monkeypatch.setenv("CHAT_MAX_CONTEXT_CHARS", "0")
+    with pytest.raises(ValueError, match="CHAT_MAX_CONTEXT_CHARS"):
+        TorxChatApp()
+
+    monkeypatch.setenv("CHAT_MAX_CONTEXT_CHARS", "muitos")
+    with pytest.raises(ValueError, match="CHAT_MAX_CONTEXT_CHARS"):
+        TorxChatApp()
+
+
+def test_trim_history_keeps_the_recent_messages(chat_app):
+    chat_app.messages = [
+        {"role": "user", "content": "a" * 100},
+        {"role": "assistant", "content": "b" * 100},
+        {"role": "user", "content": "c" * 100},
+        {"role": "assistant", "content": "d" * 100},
+    ]
+    # Espaço para um único par recente além do system prompt.
+    chat_app.max_context_chars = len(chat_app.system_prompt) + 250
+
+    dropped = chat_app.trim_history()
+
+    assert dropped == 2
+    assert [message["content"][0] for message in chat_app.messages] == ["c", "d"]
+    assert chat_app.history_size() <= chat_app.max_context_chars
+
+
+def test_trim_history_never_removes_the_last_two_messages(chat_app):
+    chat_app.messages = [
+        {"role": "user", "content": "x" * 5000},
+        {"role": "assistant", "content": "y" * 5000},
+    ]
+    chat_app.max_context_chars = 1
+
+    assert chat_app.trim_history() == 0
+    assert len(chat_app.messages) == 2
+
+
+def test_request_chat_trims_the_history_before_sending(chat_app, monkeypatch):
+    chat_app.max_context_chars = len(chat_app.system_prompt) + 300
+    chat_app.messages = [
+        {"role": "user", "content": "antigo " * 100},
+        {"role": "assistant", "content": "resposta " * 100},
+    ]
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            return [
+                b'{"message": {"content": "ok"}, "done": true}',
+            ]
+
+        def close(self):
+            return None
+
+    sent = {}
+
+    def fake_post(url, json=None, **kwargs):
+        sent["messages"] = json["messages"]
+        return FakeResponse()
+
+    monkeypatch.setattr(torx_chat.requests, "post", fake_post)
+
+    answer = asyncio.run(chat_app._request_chat("nova pergunta"))
+
+    assert answer == "ok"
+    assert sent["messages"][0]["role"] == "system"
+    assert [message["role"] for message in sent["messages"][1:]] == ["user"]
+    assert sent["messages"][1]["content"] == "nova pergunta"
+    assert all(
+        "antigo" not in str(message.get("content", ""))
+        for message in sent["messages"]
+    )
