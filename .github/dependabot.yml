@@ -5,8 +5,14 @@ updates:
     schedule:
       interval: "daily"
     open-pull-requests-limit: 10
+    # Wait before adopting a brand-new release so a compromised or broken
+    # publish is caught by the community first.
+    cooldown:
+      default-days: 7
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "daily"
     open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7

@@ -1,4 +1,3 @@
-
 name: GitHub Actions Workflow Linter
 
 on:
@@ -19,6 +18,8 @@ on:
 
 permissions:
   contents: read
+  # The reviewdog github-check reporter publishes results as check runs.
+  checks: write
 
 concurrency:
   group: actions-linter-${{ github.workflow }}-${{ github.ref }}
@@ -32,10 +33,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Validate workflow YAML syntax
-        uses: ibiqlik/action-yamllint@v3
+        uses: ibiqlik/action-yamllint@2576378a8e339169678f9939646ee3ee325e845c # v3
         with:
           file_or_dir: .github/workflows/
           config_data: |
@@ -47,13 +48,18 @@ jobs:
               comments:
                 min-spaces-from-content: 1
               document-start: disable
+              # `on:` is valid GitHub Actions syntax but YAML 1.1 reads it as
+              # the boolean true, so the key must be allowed explicitly.
+              truthy:
+                allowed-values: ["true", "false", "on"]
+                check-keys: false
 
       - name: Validate GitHub Actions configuration
-        uses: reviewdog/action-actionlint@v1
+        uses: reviewdog/action-actionlint@d45c560fb3782db3d1dfa463ee1922f9ece3efa5 # v1
         with:
           reporter: github-check
           filter_mode: nofilter
-          fail_on_error: true
+          fail_level: error
 
       - name: Workflow Security Summary
         if: always()
