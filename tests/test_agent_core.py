@@ -1,4 +1,5 @@
 import io
+import json
 import os
 from unittest.mock import patch
 
@@ -25,6 +26,28 @@ def mock_response(payload, status_code=200):
     response.status_code = status_code
     response._content = payload.encode("utf-8") if isinstance(payload, str) else payload
     return response
+
+
+def _ok_response(text="Resposta"):
+    return mock_response(
+        json.dumps({"message": {"role": "assistant", "content": text}})
+    )
+
+
+def _tool_call_response(tool_name, arguments):
+    return mock_response(
+        json.dumps(
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"function": {"name": tool_name, "arguments": arguments}}
+                    ],
+                }
+            }
+        )
+    )
 
 
 class FakeTools:
@@ -106,7 +129,7 @@ def test_request_model_raises_on_http_error(mock_post):
 def test_request_model_raises_on_invalid_payload(mock_post):
     mock_post.return_value = mock_response('{"status": "ok"}')
 
-    agent = make_agent()
+    agent = make_agent(max_retries=0)
 
     with pytest.raises(RuntimeError, match="Resposta inválida"):
         agent.request_model()
@@ -116,7 +139,7 @@ def test_request_model_raises_on_invalid_payload(mock_post):
 def test_request_model_wraps_connection_error(mock_post):
     mock_post.side_effect = requests.ConnectionError("recusada")
 
-    agent = make_agent()
+    agent = make_agent(max_retries=0)
 
     with pytest.raises(RuntimeError, match="Falha ao conectar"):
         agent.request_model()
@@ -403,7 +426,7 @@ def test_request_model_reports_timeout(mock_post):
     mock_post.side_effect = requests.Timeout("lento")
 
     with pytest.raises(RuntimeError, match="Tempo limite excedido"):
-        make_agent().request_model()
+        make_agent(max_retries=0).request_model()
 
 
 @patch.object(requests, "post")
@@ -764,10 +787,12 @@ def test_context_budget_is_a_noop_below_the_limit():
 @patch.object(requests, "post")
 def test_chat_compacts_history_when_it_exceeds_the_budget(mock_post):
     tools = FakeTools(result="x" * 400)
-    mock_post.return_value = mock_response(
-        '{"message": {"role": "assistant", "content": "", '
-        '"tool_calls": [{"function": {"name": "list_files", "arguments": {}}}]}}'
-    )
+    # Cada iteração lê um caminho diferente: o objetivo aqui é o orçamento de
+    # contexto, não a proteção contra chamadas repetidas.
+    mock_post.side_effect = [
+        _tool_call_response("read_file", {"path": f"f{index}.txt"})
+        for index in range(6)
+    ]
 
     events = []
     agent = make_agent(tools=tools, max_iterations=6, on_event=events.append)
@@ -829,7 +854,7 @@ def test_nudge_instruction_is_removed_when_the_request_fails(mock_post):
         requests.ConnectionError("conexao caiu"),
     ]
 
-    agent = make_agent(max_iterations=3)
+    agent = make_agent(max_iterations=3, max_retries=0, retry_backoff=0)
 
     with pytest.raises(RuntimeError, match="Falha ao conectar"):
         agent.chat("crie algo")
@@ -963,3 +988,234 @@ def test_agent_model_ignores_quotes_and_trailing_comment(tmp_path, monkeypatch):
     finally:
         os.environ.pop("AGENT_MODEL", None)
 
+# ---------------------------------------------------------------------------
+# Repetição de falhas temporárias (AGENT_MAX_RETRIES / AGENT_RETRY_BACKOFF)
+# ---------------------------------------------------------------------------
+
+@patch.object(requests, "post")
+def test_request_model_retries_transient_connection_error(mock_post):
+    mock_post.side_effect = [
+        requests.ConnectionError("recusada"),
+        _ok_response("Depois da retentativa"),
+    ]
+
+    events = []
+    agent = make_agent(max_retries=1, retry_backoff=0, on_event=events.append)
+    message = agent.request_model()
+
+    assert message["content"] == "Depois da retentativa"
+    assert mock_post.call_count == 2
+    assert agent.model_request_retries == 1
+    assert any(
+        event.kind == "warning" and "Falha temporária" in event.message
+        for event in events
+    )
+
+
+@patch.object(requests, "post")
+def test_request_model_retries_retryable_http_status(mock_post):
+    mock_post.side_effect = [
+        mock_response("modelo carregando", status_code=503),
+        _ok_response("Pronto"),
+    ]
+
+    agent = make_agent(max_retries=1, retry_backoff=0)
+    assert agent.request_model()["content"] == "Pronto"
+    assert mock_post.call_count == 2
+    assert agent.model_request_retries == 1
+
+
+@patch.object(requests, "post")
+def test_request_model_does_not_retry_permanent_http_error(mock_post):
+    mock_post.return_value = mock_response("modelo nao encontrado", status_code=404)
+
+    agent = make_agent(max_retries=3, retry_backoff=0)
+
+    with pytest.raises(RuntimeError, match="Erro HTTP 404"):
+        agent.request_model()
+
+    assert mock_post.call_count == 1
+    assert agent.model_request_retries == 0
+
+
+@patch.object(requests, "post")
+def test_request_model_gives_up_after_the_last_retry(mock_post):
+    mock_post.side_effect = requests.ConnectionError("recusada")
+
+    agent = make_agent(max_retries=2, retry_backoff=0)
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.request_model()
+
+    assert mock_post.call_count == 3
+    assert agent.model_request_retries == 2
+
+
+@patch.object(requests, "post")
+def test_request_model_backoff_grows_between_attempts(mock_post, monkeypatch):
+    delays = []
+    monkeypatch.setattr(core.time, "sleep", delays.append)
+    mock_post.side_effect = [
+        requests.ConnectionError("recusada"),
+        requests.Timeout("lento"),
+        _ok_response("Terceira tentativa"),
+    ]
+
+    agent = make_agent(max_retries=2, retry_backoff=0.5)
+
+    assert agent.request_model()["content"] == "Terceira tentativa"
+    assert delays == [0.5, 1.0]
+
+
+@patch.object(requests, "post")
+def test_chat_survives_a_transient_model_failure(mock_post):
+    tools = FakeTools(result="Arquivo salvo: app.py")
+    mock_post.side_effect = [
+        requests.ConnectionError("recusada"),
+        _ok_response("Arquivo criado."),
+    ]
+
+    agent = make_agent(tools=tools, max_retries=1, retry_backoff=0)
+    answer = agent.chat("crie app.py")
+
+    assert answer == "Arquivo criado."
+    assert agent.model_request_retries == 1
+    assert mock_post.call_count == 2
+
+
+def test_retry_settings_default_and_env_override(monkeypatch):
+    monkeypatch.delenv("AGENT_MAX_RETRIES", raising=False)
+    monkeypatch.delenv("AGENT_RETRY_BACKOFF", raising=False)
+
+    agent = make_agent()
+    assert agent.max_retries == AgentCore.MAX_RETRIES
+    assert agent.retry_backoff == AgentCore.RETRY_BACKOFF_SECONDS
+
+    monkeypatch.setenv("AGENT_MAX_RETRIES", "4")
+    monkeypatch.setenv("AGENT_RETRY_BACKOFF", "0.25")
+
+    configured = make_agent()
+    assert configured.max_retries == 4
+    assert configured.retry_backoff == 0.25
+
+
+def test_retry_settings_reject_invalid_values(monkeypatch):
+    with pytest.raises(ValueError, match="AGENT_MAX_RETRIES"):
+        monkeypatch.setenv("AGENT_MAX_RETRIES", "muitas")
+        make_agent()
+
+    monkeypatch.delenv("AGENT_MAX_RETRIES")
+    with pytest.raises(TypeError):
+        make_agent(max_retries="2")
+    with pytest.raises(ValueError):
+        make_agent(max_retries=-1)
+
+    with pytest.raises(ValueError, match="AGENT_RETRY_BACKOFF"):
+        monkeypatch.setenv("AGENT_RETRY_BACKOFF", "rapido")
+        make_agent()
+
+    monkeypatch.delenv("AGENT_RETRY_BACKOFF")
+    with pytest.raises(TypeError):
+        make_agent(retry_backoff="1")
+    with pytest.raises(ValueError):
+        make_agent(retry_backoff=-0.5)
+
+
+# ---------------------------------------------------------------------------
+# Proteção contra chamadas de ferramenta repetidas
+# ---------------------------------------------------------------------------
+
+def test_call_signature_ignores_argument_order():
+    first = AgentCore._call_signature("read_file", {"path": "a.py", "x": 1})
+    second = AgentCore._call_signature("read_file", {"x": 1, "path": "a.py"})
+
+    assert first == second
+    assert first != AgentCore._call_signature("read_file", {"path": "b.py"})
+    assert first != AgentCore._call_signature("write_file", {"path": "a.py", "x": 1})
+
+
+@patch.object(requests, "post")
+def test_identical_tool_calls_are_not_executed_forever(mock_post):
+    tools = FakeTools(result="a.py")
+    mock_post.return_value = _tool_call_response("list_files", {})
+
+    events = []
+    agent = make_agent(tools=tools, max_iterations=8, on_event=events.append)
+    answer = agent.chat("liste arquivos")
+
+    # A terceira chamada idêntica não é executada: o modelo recebe um erro
+    # explicando a repetição.
+    assert len(tools.calls) == 2
+    assert "Loop de ferramentas detectado" in answer
+    assert any(
+        event.kind == "warning" and "repetida" in event.message
+        for event in events
+    )
+    # O histórico continua válido: a última mensagem é a resposta da ferramenta.
+    assert agent.messages[-1]["role"] == "tool"
+    assert agent.messages[-1]["content"].startswith("Erro: loop detectado")
+
+
+@patch.object(requests, "post")
+def test_repeated_call_correction_is_sent_to_the_model(mock_post):
+    tools = FakeTools(result="a.py")
+    mock_post.return_value = _tool_call_response("list_files", {})
+
+    agent = make_agent(tools=tools, max_iterations=4)
+    agent.chat("liste arquivos")
+
+    corrections = [
+        str(message.get("content", ""))
+        for message in agent.messages
+        if message.get("role") == "tool"
+        and "chamada idêntica" in str(message.get("content", ""))
+    ]
+    assert corrections
+    assert "mude de estratégia" in corrections[0]
+    # As duas primeiras chamadas idênticas ainda são executadas de verdade.
+    assert len(tools.calls) == 2
+
+
+@patch.object(requests, "post")
+def test_distinct_calls_are_all_executed(mock_post):
+    tools = FakeTools(result="ok")
+    mock_post.side_effect = [
+        _tool_call_response("read_file", {"path": "a.py"}),
+        _tool_call_response("read_file", {"path": "b.py"}),
+        _tool_call_response("read_file", {"path": "c.py"}),
+        _ok_response("Feito."),
+    ]
+
+    agent = make_agent(tools=tools, max_iterations=6)
+    answer = agent.chat("leia os arquivos")
+
+    assert answer == "Feito."
+    assert [call[1]["path"] for call in tools.calls] == ["a.py", "b.py", "c.py"]
+
+
+@patch.object(requests, "post")
+def test_repeated_call_does_not_mask_a_real_retry_after_progress(mock_post):
+    tools = FakeTools(result="ok")
+    mock_post.side_effect = [
+        _tool_call_response("read_file", {"path": "a.py"}),
+        _tool_call_response("read_file", {"path": "a.py"}),
+        _tool_call_response("read_file", {"path": "b.py"}),
+        _ok_response("Feito."),
+    ]
+
+    agent = make_agent(tools=tools, max_iterations=6)
+    assert agent.chat("leia") == "Feito."
+    assert [call[1]["path"] for call in tools.calls] == ["a.py", "a.py", "b.py"]
+
+
+@patch.object(requests, "post")
+def test_request_model_retries_truncated_body(mock_post):
+    mock_post.side_effect = [
+        mock_response('{"message": {"role": "assistant", "content": "corte'),
+        _ok_response("Corpo completo"),
+    ]
+
+    agent = make_agent(max_retries=1, retry_backoff=0)
+
+    assert agent.request_model()["content"] == "Corpo completo"
+    assert mock_post.call_count == 2

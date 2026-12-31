@@ -66,6 +66,11 @@ Atalhos: `Ctrl+C` sai, `Ctrl+L` limpa a tela e `Ctrl+R` reseta a conversa.
 
 Agente de programação no terminal. O workspace é o diretório de onde a aplicação é executada (`Path.cwd()`), e o agente só acessa caminhos relativos dentro dele. Cada tarefa é resolvida em um loop com no máximo `MAX_ITERATIONS` iterações (padrão 10), no qual o modelo escolhe ferramentas, recebe o resultado e continua até concluir.
 
+Duas proteções do loop mantêm a tarefa viva sem consumir todas as iterações à toa:
+
+- **Falhas temporárias do modelo** (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou corpo truncado) são repetidas até `AGENT_MAX_RETRIES` vezes com espera crescente (`AGENT_RETRY_BACKOFF`). Erros definitivos, como `404` de modelo inexistente, falham imediatamente.
+- **Chamadas idênticas de ferramenta** repetidas sem progresso não são executadas de novo: o modelo recebe um erro explicando a repetição e pedindo outra estratégia. Se ele insistir, a tarefa é interrompida com uma mensagem clara.
+
 | Comando | Ação |
 |---|---|
 | `/help` | Mostra a lista de comandos |
@@ -176,7 +181,11 @@ MAX_TOKENS=2048
 MAX_ITERATIONS=10
 AGENT_MAX_CONTEXT_CHARS=60000
 CHAT_MAX_CONTEXT_CHARS=24000
+AGENT_MAX_RETRIES=2
+AGENT_RETRY_BACKOFF=1.0
 ```
+
+O arquivo `.env.example` versionado no repositório lista todas as variáveis com os valores padrão; copie-o (`cp .env.example .env`) e ajuste o que precisar.
 
 | Variável | Usada por | Padrão | Observações |
 |---|---|---|---|
@@ -193,6 +202,8 @@ CHAT_MAX_CONTEXT_CHARS=24000
 | `MAX_ITERATIONS` | Torx-Code | `10` | Número máximo de iterações do loop do agente; precisa ser positivo. |
 | `AGENT_MAX_CONTEXT_CHARS` | Torx-Code | `60000` | Orçamento de caracteres do histórico enviado ao modelo. Ao ultrapassar, o agente compacta resultados antigos de ferramentas e descarta turnos antigos, nunca o turno atual; precisa ser positivo. |
 | `CHAT_MAX_CONTEXT_CHARS` | Torx-Chat | `24000` | Orçamento de caracteres da conversa (inclui o system prompt). Ao ultrapassar, as mensagens mais antigas são descartadas, preservando as duas últimas; precisa ser positivo. |
+| `AGENT_MAX_RETRIES` | Torx-Code | `2` | Quantas vezes uma requisição ao modelo é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
+| `AGENT_RETRY_BACKOFF` | Torx-Code | `1.0` | Espera em segundos antes da primeira retentativa; dobra a cada tentativa seguinte (`1.0`, `2.0`, ...). `0` desativa a espera, útil em testes; precisa ser numérico e não negativo. |
 
 > O system prompt e os parâmetros enviados pelas aplicações vêm do `.env`. O `SYSTEM` e os `PARAMETER` do Modelfile valem apenas quando o modelo é executado diretamente com `ollama run`.
 

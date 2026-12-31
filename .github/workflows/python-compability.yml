@@ -1,0 +1,81 @@
+
+name: Python Compatibility Matrix
+
+on:
+  pull_request:
+    branches:
+      - main
+      - ai-cto
+      - ai-bughunter
+
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-compatibility-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Upgrade pip
+        run: |
+          python -m pip install --upgrade pip
+
+      - name: Install project dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install pytest pytest-cov
+
+      - name: Validate Python version
+        run: |
+          python --version
+          python -c "import sys; print('Python compatibility check:', sys.version)"
+
+      - name: Validate project syntax
+        run: |
+          python -m compileall -q Torx_Chat Torx_Coder
+
+      - name: Run test suite
+        run: |
+          pytest -q
+
+      - name: Compatibility Summary
+        if: always()
+        run: |
+          echo "## Python Compatibility Matrix" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Python version: ${{ matrix.python-version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
+          echo "Review the job logs for validation results." >> "$GITHUB_STEP_SUMMARY"

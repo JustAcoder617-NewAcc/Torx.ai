@@ -38,15 +38,34 @@ launcher artifact.
    history trimming cannot delete the wrong message.
 5. Documented the new configuration variables and covered everything with tests.
 
+## Run 3 (2026-12-31) — P1 focus, this run
+
+CI was already green when the run started (all nine checks on `main` and on the PR
+head), so the run continued on Torx-Code reliability instead of redoing the P0 work.
+
+1. Bounded retries with exponential backoff for every model request of the agent
+   (`AGENT_MAX_RETRIES`, `AGENT_RETRY_BACKOFF`): transient connection errors, timeouts,
+   HTTP 408/429/500/502/503/504 and truncated bodies no longer abort a multi-step task.
+2. Loop protection for repeated tool calls: an identical call is executed at most twice,
+   the third attempt returns a correction to the model, and the task stops with a clear
+   message if the model keeps insisting instead of burning every iteration.
+3. Added `.env.example` with every supported variable and updated the README.
+4. Enforced a coverage floor (85%) in the Coverage workflow and pinned `ruff`/`mypy` in
+   CI so lint and type results do not drift between runs.
+5. Added 14 tests covering retries, backoff growth, permanent-error behaviour, the loop
+   guard and the new configuration validation.
+
 ## Next planned work
 
 1. Raise coverage for the remaining UI/CLI paths of `Torx_Chat/torx_chat.py` (~60%).
-2. Add a `.env.example` documenting every supported variable with safe defaults.
-3. Split the large `TorxApp` class (`Torx_Coder/torx_coder.py`) into UI, file-explorer
-   and session modules; the file is ~750 lines and mixes three responsibilities.
-4. Pin `ruff`/`mypy` versions in CI for reproducible lint results.
-5. Re-validate the agent loop against a real local Ollama model (manual smoke test).
-6. Consider a coverage floor in the `Coverage` workflow now that the suite is stable.
+2. Split the large `TorxApp` class (`Torx_Coder/torx_coder.py`) into UI, file-explorer
+   and session modules; the file is ~755 lines and mixes three responsibilities.
+3. Align the agent context budget with the Ollama `num_ctx` of the model: the default
+   budget (~15k tokens) is larger than the `num_ctx` in `Torx_Configs/*`, so Ollama
+   silently truncates the prompt before the agent's own budget kicks in.
+4. Re-validate the agent loop against a real local Ollama model (manual smoke test).
+5. Consider retries for the Torx-Chat streaming request, which today fails on the first
+   transient error.
 
 ## Constraints
 
