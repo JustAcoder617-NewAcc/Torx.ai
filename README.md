@@ -161,7 +161,7 @@ cd ..
 
 ### 6. Configure o arquivo `.env`
 
-Crie um arquivo `.env` na raiz do projeto. As aplicações leem esse arquivo e **não iniciam sem as variáveis obrigatórias**.
+Crie um arquivo `.env` na raiz do projeto. As aplicações leem esse arquivo: o Torx-Chat **não inicia sem** `LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT`, enquanto o Torx-Code usa os valores padrão da tabela quando o arquivo não existe.
 
 ```bash
 LLM_PROVIDER=ollama
@@ -222,7 +222,14 @@ python3 -m Torx_Coder.torx_coder
 
 O `TorxApp` é um binário já compilado, gerado a partir de `Run.c`, e apenas repassa a execução para os comandos Python acima. Por isso as dependências do passo 4 e o `.env` do passo 6 são necessários em qualquer uma das formas.
 
+O launcher chama `python3` pelo `PATH`, sem caminho absoluto. Ative o virtualenv do passo 4 (`source .venv/bin/activate`) antes de executar `./TorxApp`; caso contrário o processo filho falha com `ModuleNotFoundError` nas dependências do projeto.
+
 > O binário `TorxApp` versionado é um executável ELF (Linux). No Windows e no macOS, use diretamente os comandos `python3` acima.
+
+>
+> ```bash
+> gcc -O2 -o TorxApp Run.c
+> ```
 
 Também é possível conversar com o modelo criado no passo 5 sem a interface, direto pelo Ollama:
 
@@ -238,6 +245,8 @@ Pronto! Seu Torx estará funcionando localmente pelo terminal.
 pip install pytest
 python3 -m pytest -q
 ```
+
+> Os testes validam o comportamento padrão do agente, inclusive o modelo resolvido quando `AGENT_MODEL` não está definido. Como `AgentCore` lê o `.env` da raiz, um `AGENT_MODEL` presente nesse arquivo (passo 6) passa a valer no processo de teste e três casos de `tests/test_agent_core.py` (`test_agent_core_attributes`, `test_request_model_posts_and_returns` e `test_agent_ignores_env_file_from_the_workspace`) falham por comparar com o modelo padrão. Rode a suíte sem o `.env` da raiz ou sem `AGENT_MODEL` definido.
 
 ---
 
