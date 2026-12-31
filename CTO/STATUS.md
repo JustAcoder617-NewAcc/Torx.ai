@@ -85,7 +85,7 @@ new statements are fully covered while the untouched UI paths remain uncovered.
 
 - Implemented locally: yes
 - Committed locally: yes (`d70b829`, `f589a2b`, `1b258ea`, all prefixed `[AI CTO]`)
-- Pushed to GitHub: yes — `refs/heads/ai-cto` at `1b258ea`, verified with `git ls-remote`
+- Pushed to GitHub: yes — `refs/heads/ai-cto`, verified with `git ls-remote`
 - Pull Request: https://github.com/JustAcoder617-NewAcc/Torx.ai/pull/12 (`ai-cto` → `main`)
 - PR checks on the PR head: all green — test, coverage (91.48%, floor 85), ruff, mypy,
   audit, bandit, syntax-check, autofix, Analyze / CodeQL
