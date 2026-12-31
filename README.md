@@ -197,6 +197,8 @@ CHAT_RETRY_BACKOFF=1.0
 
 O arquivo `.env.example` versionado no repositório lista todas as variáveis com os valores padrão; copie-o (`cp .env.example .env`) e ajuste o que precisar.
 
+Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e usa o padrão da tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat) continuam exigindo um valor.
+
 | Variável | Usada por | Padrão | Observações |
 |---|---|---|---|
 | `LLM_PROVIDER` | Torx-Chat / Torx-Code | `ollama` | Qualquer valor diferente de `ollama` encerra a aplicação com erro. |

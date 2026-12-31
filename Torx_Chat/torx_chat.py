@@ -25,7 +25,10 @@ load_dotenv(ENV_PATH)
 
 
 def get_env(name: str, default: str = "") -> str:
-    return os.getenv(name, default).strip()
+    # Valor vazio conta como não definido, igual ao AgentCore e ao README:
+    # `TEMPERATURE=` no .env não pode derrubar a aplicação com um erro de
+    # configuração enquanto o agente usa o padrão para o mesmo caso.
+    return os.getenv(name, default).strip() or default
 
 
 def get_int_env(name: str, default: int) -> int:

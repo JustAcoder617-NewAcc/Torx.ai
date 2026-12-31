@@ -579,3 +579,43 @@ def test_retry_warning_is_reported_to_the_ui(chat_app, monkeypatch):
     assert logs[0][0] == "WARNING"
     assert "tentativa 1/3" in logs[0][1]
     assert ("RECONNECTING...", "#f59e0b") in statuses
+
+
+def test_empty_values_fall_back_to_the_documented_defaults(monkeypatch):
+    set_chat_env(monkeypatch)
+    for name in (
+        "LLM_PROVIDER",
+        "OLLAMA_BASE_URL",
+        "CHATBOT_NAME",
+        "TEMPERATURE",
+        "MAX_TOKENS",
+        "CHAT_MAX_CONTEXT_CHARS",
+        "CHAT_MAX_RETRIES",
+        "CHAT_RETRY_BACKOFF",
+    ):
+        monkeypatch.setenv(name, "")
+
+    app = TorxChatApp()
+
+    assert app.provider == "ollama"
+    assert app.base_url == "http://localhost:11434"
+    assert app.chatbot_name == "Torx AI"
+    assert app.temperature == 0.7
+    assert app.max_tokens == 2048
+    assert app.max_context_chars == TorxChatApp.MAX_CONTEXT_CHARS
+    assert app.max_retries == TorxChatApp.MAX_RETRIES
+    assert app.retry_backoff == TorxChatApp.RETRY_BACKOFF_SECONDS
+
+
+def test_required_variables_still_fail_when_empty(monkeypatch):
+    set_chat_env(monkeypatch)
+    monkeypatch.setenv("LLM_MODEL", "")
+
+    with pytest.raises(ValueError, match="LLM_MODEL"):
+        TorxChatApp()
+
+    set_chat_env(monkeypatch)
+    monkeypatch.setenv("AGENT_SYSTEM_PROMPT_CHABOT", "")
+
+    with pytest.raises(ValueError, match="AGENT_SYSTEM_PROMPT_CHATBOT"):
+        TorxChatApp()
