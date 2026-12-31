@@ -174,6 +174,8 @@ AGENT_SYSTEM_PROMPT=Você é o Torx-Coder, agente de programação da Torx Compa
 TEMPERATURE=0.2
 MAX_TOKENS=2048
 MAX_ITERATIONS=10
+AGENT_MAX_CONTEXT_CHARS=60000
+CHAT_MAX_CONTEXT_CHARS=24000
 ```
 
 | Variável | Usada por | Padrão | Observações |
@@ -189,6 +191,8 @@ MAX_ITERATIONS=10
 | `TEMPERATURE` | Torx-Chat / Torx-Code | `0.7` / `0.2` | Precisa estar entre 0 e 2. |
 | `MAX_TOKENS` | Torx-Chat | `2048` | Enviado como `num_predict`; precisa ser positivo. |
 | `MAX_ITERATIONS` | Torx-Code | `10` | Número máximo de iterações do loop do agente; precisa ser positivo. |
+| `AGENT_MAX_CONTEXT_CHARS` | Torx-Code | `60000` | Orçamento de caracteres do histórico enviado ao modelo. Ao ultrapassar, o agente compacta resultados antigos de ferramentas e descarta turnos antigos, nunca o turno atual; precisa ser positivo. |
+| `CHAT_MAX_CONTEXT_CHARS` | Torx-Chat | `24000` | Orçamento de caracteres da conversa (inclui o system prompt). Ao ultrapassar, as mensagens mais antigas são descartadas, preservando as duas últimas; precisa ser positivo. |
 
 > O system prompt e os parâmetros enviados pelas aplicações vêm do `.env`. O `SYSTEM` e os `PARAMETER` do Modelfile valem apenas quando o modelo é executado diretamente com `ollama run`.
 

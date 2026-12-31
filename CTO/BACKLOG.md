@@ -29,6 +29,19 @@ Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P1
 
+- (done) `TorxApp` versionado estava desatualizado em relação a `Run.c`: o binário
+  perdia o código de saída do processo filho (`./TorxApp 1` retornava 0 mesmo quando o
+  Torx-Chat falhava). Recompilado com `gcc -O2 -o TorxApp Run.c`; os dois testes que
+  estavam marcados como `xfail` agora passam e um teste novo compara o binário
+  versionado com uma compilação limpa do fonte.
+- (done) Histórico do Torx-Code crescia sem limite: `AgentCore` agora aplica um orçamento
+  de contexto (`AGENT_MAX_CONTEXT_CHARS`, padrão 60000), compactando resultados antigos
+  de ferramentas e descartando turnos antigos, nunca o turno atual.
+- (done) Histórico do Torx-Chat crescia sem limite: `TorxChatApp.trim_history()`
+  (`CHAT_MAX_CONTEXT_CHARS`, padrão 24000) remove as trocas mais antigas.
+- (done) A instrução temporária de "nudge" era removida por índice; com o corte de
+  contexto isso podia apagar a mensagem errada. Agora é removida por identidade.
+
 - (done) `rebase.sh` was malformed and failed if executed (concatenated
   statements, corrupted glob, broken shebang). Rewritten as valid Bash and verified
   end to end against a local clone.
