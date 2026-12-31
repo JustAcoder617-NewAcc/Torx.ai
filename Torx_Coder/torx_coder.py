@@ -10,6 +10,7 @@ from typing import ClassVar
 from dotenv import load_dotenv
 from rich.text import Text
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Footer, Header, Input, Markdown, Static
 
@@ -235,7 +236,9 @@ class TorxApp(App):
     MAX_FILE_LIST_ENTRIES = 50
     STREAM_FLUSH_INTERVAL = 0.05
 
-    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
+    BINDINGS: ClassVar[
+        list[Binding | tuple[str, str] | tuple[str, str, str]]
+    ] = [
         ("ctrl+c", "quit", "Sair"),
         ("ctrl+l", "clear_chat", "Limpar"),
         ("ctrl+r", "refresh_files", "Atualizar arquivos"),
