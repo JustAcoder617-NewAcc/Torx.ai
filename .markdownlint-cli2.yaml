@@ -1,0 +1,20 @@
+# markdownlint-cli2 configuration.
+#
+# Only MD013 (line length) is relaxed: the documentation and CTO reports are
+# written in long-form Portuguese prose where hard-wrapping at 80 columns
+# fragments sentences and breaks the rendering of long inline code spans and
+# URLs. Every other rule stays at its default severity.
+config:
+  MD013:
+    line_length: 120
+    code_blocks: false
+    tables: false
+    headings: false
+
+ignores:
+  - node_modules
+  - .git
+  - .venv
+  - .venv-local
+  - build
+  - dist

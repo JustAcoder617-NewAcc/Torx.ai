@@ -6,10 +6,10 @@ Maintained by: AI Releaser (`[ai-releaser]`)
 ## Current state
 
 | Field | Value |
-|---|---|
+| --- | --- |
 | Latest published version | `1.0.0` |
 | Latest Git tag | `v1.0.0` (annotated, points to commit `41cf8f2`) |
-| Latest GitHub Release | https://github.com/JustAcoder617-NewAcc/Torx.ai/releases/tag/v1.0.0 |
+| Latest GitHub Release | <https://github.com/JustAcoder617-NewAcc/Torx.ai/releases/tag/v1.0.0> |
 | Release asset | `Torx.ai-v1.0.0.zip` — 93.114 bytes |
 | SHA-256 of the asset | `41af43e936c38ff9c3edcec07ba1ec550f4d97a59347226961b1bff4a290e8ca` |
 | Declared version file | `VERSION` (`1.0.0`) |
@@ -21,7 +21,7 @@ real download of the ZIP asset have been verified.
 ## Publication checklist — v1.0.0
 
 | Step | State |
-|---|---|
+| --- | --- |
 | Version calculated | done — `1.0.0`, first official release |
 | `main` validated | done — 181 tests, 91.48% coverage, nine CI checks green |
 | Release metadata written | done — `VERSION`, `RELEASES/` |

@@ -8,7 +8,7 @@ referência completa dos commits incluídos em cada release.
 ## v1.0.0 — 2026-12-31
 
 | Campo | Valor |
-|---|---|
+| --- | --- |
 | Versão | `1.0.0` |
 | Tag | `v1.0.0` (anotada) |
 | Branch de origem | `main` |
@@ -17,7 +17,7 @@ referência completa dos commits incluídos em cada release.
 | Tipo de incremento | inicial — primeira versão pública |
 | Autor da preparação | AI Releaser (`[ai-releaser]`) |
 | Artefato | `Torx.ai-v1.0.0.zip` |
-| Release no GitHub | https://github.com/JustAcoder617-NewAcc/Torx.ai/releases/tag/v1.0.0 |
+| Release no GitHub | <https://github.com/JustAcoder617-NewAcc/Torx.ai/releases/tag/v1.0.0> |
 
 ### Justificação da versão
 
@@ -42,7 +42,7 @@ verificações de CI verdes. Não houve, portanto, incremento `PATCH`, `MINOR` o
 ### Validação executada
 
 | Verificação | Comando | Resultado |
-|---|---|---|
+| --- | --- | --- |
 | Testes | `pytest -q` | 181 passaram, 0 falharam |
 | Cobertura | `pytest -q --cov=. --cov-fail-under=85` | 91,48% (piso de 85% atingido) |
 | Ruff | `ruff check .` (0.17.8) | todas as verificações passaram |
@@ -80,7 +80,8 @@ verificações de CI verdes. Não houve, portanto, incremento `PATCH`, `MINOR` o
 - `a11960e` — NOVE workflows pra o repo (Alysson Antonio)
 - `e341e0d` — Bump actions/setup-python from 5 to 7 (dependabot[bot])
 - `e08b1e4` — Bump github/codeql-action from 3 to 4 (dependabot[bot])
-- `69df1ac` — Merge pull request #1 from JustAcoder617-NewAcc/dependabot/github_actions/actions/setup-python-7 (Alysson Antonio (toinho))
+- `69df1ac` — Merge pull request #1 from JustAcoder617-NewAcc/dependabot/github_actions/actions/setup-python-7 (Alysson
+  Antonio (toinho))
 - `b039937` — Bugs fixes  e MUITA, MUITA, MAS MUIIITA refatoração (Alysson Antonio)
 - `1659511` — pquena refinada (Alysson Antonio)
 - `ef17fbe` — refatoração minima pra security do user (Alysson Antonio)
@@ -91,12 +92,15 @@ verificações de CI verdes. Não houve, portanto, incremento `PATCH`, `MINOR` o
 - `8144c8b` — Add autofix CI configuration file (Alysson Antonio (toinho))
 - `e2cdd22` — Add GitHub Actions workflow for autofix CI (Alysson Antonio (toinho))
 - `fca4b69` — Delete .github/autofix.yml (Alysson Antonio (toinho))
-- `58e6f1e` — Rápida refactor no agente para dar um modelo própio especializado em programação para o Torx (TODO: CORRIGIR BUG DE O AGENTE SOLTAR JSON DE TOOL ALING SOLTO NA RESPOSTA) (Alysson Antonio)
+- `58e6f1e` — Rápida refactor no agente para dar um modelo própio especializado em programação para o Torx (TODO:
+  CORRIGIR BUG DE O AGENTE SOLTAR JSON DE TOOL ALING SOLTO NA RESPOSTA) (Alysson Antonio)
 - `664206a` — leve refactor (Alysson Antonio)
 - `d958bfb` — restilização em css via textual (Alysson Antonio)
-- `b9ca1d9` — Merge pull request #4 from JustAcoder617-NewAcc/dependabot/github_actions/github/codeql-action-4 (Alysson Antonio (toinho))
+- `b9ca1d9` — Merge pull request #4 from JustAcoder617-NewAcc/dependabot/github_actions/github/codeql-action-4 (Alysson
+  Antonio (toinho))
 - `d66751a` — Bump actions/checkout from 4 to 7 (dependabot[bot])
-- `81848e0` — Merge pull request #3 from JustAcoder617-NewAcc/dependabot/github_actions/actions/checkout-7 (Alysson Antonio (toinho))
+- `81848e0` — Merge pull request #3 from JustAcoder617-NewAcc/dependabot/github_actions/actions/checkout-7 (Alysson
+  Antonio (toinho))
 - `c79690c` — Revise README for Torx-Code details and instructions (Alysson Antonio (toinho))
 - `5fc383e` — Add initial license and terms of use for Torx.ai (Alysson Antonio (toinho))
 - `2acfe80` — Rename license.txt to license.md (Alysson Antonio (toinho))
