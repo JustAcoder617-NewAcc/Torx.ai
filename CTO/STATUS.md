@@ -66,6 +66,15 @@ Coverage moved from 89% to 91%. `Torx_Chat/torx_chat.py` went from 51% to 60%;
 ## Publication status
 
 - Implemented locally: yes
-- Committed locally: yes
-- Pushed to GitHub: see the final report of this run (verified with `git ls-remote`)
-- Pull Request: opened from `ai-cto` to `main` (see PR link in the final report)
+- Committed locally: yes (`ee99e8c`, `c25114f`, `59a0be1`, all prefixed `[AI CTO]`)
+- Pushed to GitHub: yes — `refs/heads/ai-cto` at `59a0be1`, verified with `git ls-remote`
+- Pull Request: https://github.com/JustAcoder617-NewAcc/Torx.ai/pull/11 (`ai-cto` -> `main`)
+- PR checks (verified on the PR head): all nine green — test, coverage, mypy, ruff,
+  audit, bandit, syntax-check, autofix, Analyze (CodeQL)
+- Merged into `main`: no — awaiting the owner's review
+
+## Next run — start here
+
+1. Read `CTO/BACKLOG.md` (P2/P3) and pick the coverage floor + `.env.example` items.
+2. `ai-cto` is currently ahead of `main` by the three commits above; if PR #11 is merged,
+   fast-forward `ai-cto` to `main` before starting (`git merge --ff-only origin/main`).
