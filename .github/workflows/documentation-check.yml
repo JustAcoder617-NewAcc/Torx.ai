@@ -1,0 +1,123 @@
+
+name: Documentation Quality Check
+
+on:
+  pull_request:
+    branches:
+      - main
+      - ai-cto
+      - ai-bughunter
+
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+  schedule:
+    - cron: "7 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documentation-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  documentation:
+    name: documentation-quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install documentation validators
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install \
+            markdownlint-cli2 \
+            pymarkdownlnt
+
+      - name: Validate Markdown formatting
+        run: |
+          npx --yes markdownlint-cli2 \
+            "**/*.md" \
+            "#node_modules" \
+            "#.git"
+
+      - name: Validate Markdown syntax
+        run: |
+          pymarkdown scan \
+            --recurse \
+            --exclude "**/.git/**" \
+            --exclude "**/.venv/**" \
+            "**/*.md"
+
+      - name: Check local documentation links
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          from urllib.parse import unquote, urlsplit
+
+          root = Path.cwd()
+          errors = []
+
+          for document in root.rglob("*.md"):
+              if any(
+                  part in {".git", ".venv", "venv", "node_modules"}
+                  for part in document.parts
+              ):
+                  continue
+
+              content = document.read_text(
+                  encoding="utf-8",
+                  errors="replace",
+              )
+
+              for match in re.finditer(
+                  r"!?\[[^\]]*\]\(([^)]+)\)",
+                  content,
+              ):
+                  target = match.group(1).strip().split()[0]
+                  parsed = urlsplit(target)
+
+                  if parsed.scheme or target.startswith("#"):
+                      continue
+
+                  path = unquote(parsed.path)
+
+                  if not path:
+                      continue
+
+                  candidate = (document.parent / path).resolve()
+
+                  if not candidate.exists():
+                      errors.append(
+                          f"{document.relative_to(root)}: "
+                          f"missing link target: {target}"
+                      )
+
+          if errors:
+              print("\n".join(errors))
+              raise SystemExit(1)
+
+          print("All local Markdown links are valid.")
+          PY
+
+      - name: Documentation Summary
+        if: always()
+        run: |
+          echo "## Documentation Quality Check" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
+          echo "Checks: Markdown lint, syntax and local links" >> "$GITHUB_STEP_SUMMARY"
+          echo "Review job logs for validation results." >> "$GITHUB_STEP_SUMMARY"
