@@ -1,0 +1,177 @@
+
+name: Architecture Dependency Check
+
+on:
+  pull_request:
+    branches:
+      - main
+      - ai-cto
+      - ai-bughunter
+
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+  schedule:
+    - cron: "37 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: architecture-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  architecture:
+    name: architecture-dependency-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install architecture analysis tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install import-linter
+
+      - name: Detect circular imports
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          from collections import defaultdict
+
+          roots = [
+              Path("Torx_Chat"),
+              Path("Torx_Coder"),
+              Path("Torx_Configs"),
+              Path("TorxApp"),
+          ]
+
+          modules = {}
+
+          for root in roots:
+              if not root.exists():
+                  continue
+
+              for file in root.rglob("*.py"):
+                  if any(
+                      part in {".venv", "venv", "__pycache__"}
+                      for part in file.parts
+                  ):
+                      continue
+
+                  relative = file.with_suffix("")
+                  parts = list(relative.parts)
+
+                  if parts[-1] == "__init__":
+                      parts.pop()
+
+                  module = ".".join(parts)
+                  if module:
+                      modules[module] = file
+
+          graph = defaultdict(set)
+
+          for module, file in modules.items():
+              try:
+                  tree = ast.parse(
+                      file.read_text(encoding="utf-8"),
+                      filename=str(file),
+                  )
+              except (SyntaxError, UnicodeDecodeError) as exc:
+                  raise SystemExit(f"Cannot parse {file}: {exc}")
+
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Import):
+                      for alias in node.names:
+                          graph[module].add(alias.name)
+
+                  elif isinstance(node, ast.ImportFrom):
+                      if node.level:
+                          continue
+                      if node.module:
+                          graph[module].add(node.module)
+
+          known = set(modules)
+
+          def resolve(name):
+              candidates = [
+                  candidate for candidate in known
+                  if name == candidate or name.startswith(candidate + ".")
+              ]
+              return max(candidates, key=len) if candidates else None
+
+          edges = {
+              module: {
+                  target
+                  for name in imports
+                  if (target := resolve(name)) is not None
+              }
+              for module, imports in graph.items()
+          }
+
+          visiting = set()
+          visited = set()
+          cycles = set()
+
+          def visit(node, path):
+              if node in visiting:
+                  index = path.index(node)
+                  cycle = path[index:]
+                  canonical = tuple(sorted(set(cycle)))
+                  cycles.add(canonical)
+                  return
+
+              if node in visited:
+                  return
+
+              visiting.add(node)
+
+              for dependency in edges.get(node, set()):
+                  visit(dependency, path + [dependency])
+
+              visiting.remove(node)
+              visited.add(node)
+
+          for module in sorted(known):
+              if module not in visited:
+                  visit(module, [module])
+
+          if cycles:
+              print("Circular dependencies detected:")
+              for cycle in sorted(cycles):
+                  print(" -> ".join(cycle))
+              raise SystemExit(1)
+
+          print(f"Architecture check passed: {len(known)} modules analyzed.")
+          print("No circular dependencies detected.")
+          PY
+
+      - name: Validate import structure
+        run: |
+          python -m compileall -q \
+            Torx_Chat \
+            Torx_Coder \
+            Torx_Configs \
+            TorxApp
+
+      - name: Architecture Summary
+        if: always()
+        run: |
+          echo "## Architecture Dependency Check" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
+          echo "Checks: Circular imports and Python syntax" >> "$GITHUB_STEP_SUMMARY"
+          echo "Review logs for detected architectural problems." >> "$GITHUB_STEP_SUMMARY"
