@@ -71,6 +71,8 @@ Duas proteções do loop mantêm a tarefa viva sem consumir todas as iterações
 - **Falhas temporárias do modelo** (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou corpo truncado) são repetidas até `AGENT_MAX_RETRIES` vezes com espera crescente (`AGENT_RETRY_BACKOFF`). Erros definitivos, como `404` de modelo inexistente, falham imediatamente.
 - **Chamadas idênticas de ferramenta** repetidas sem progresso não são executadas de novo: o modelo recebe um erro explicando a repetição e pedindo outra estratégia. Se ele insistir, a tarefa é interrompida com uma mensagem clara.
 
+Há ainda uma correção pontual de comportamento: se a resposta do modelo anunciar uma ação (`vou criar`, `vou editar`, `vou verificar`, entre outras) sem chamar nenhuma ferramenta, o agente envia uma instrução temporária pedindo a execução direta. Isso acontece no máximo uma vez por tarefa e a instrução não permanece no histórico.
+
 | Comando | Ação |
 |---|---|
 | `/help` | Mostra a lista de comandos |
@@ -164,9 +166,11 @@ Volte para a raiz do projeto antes dos próximos passos:
 cd ..
 ```
 
+> O passo 5 é opcional para as interfaces de terminal: elas chamam o modelo indicado em `LLM_MODEL` (Torx-Chat) e `AGENT_MODEL` (Torx-Code), cujos padrões no `.env.example` são `qwen2.5:3b` e `qwen2.5-coder:3b` — os modelos base baixados no passo 2. Para usar nas interfaces os modelos criados aqui, defina `LLM_MODEL=Torx.ai:latest` e `AGENT_MODEL=Torx-Coder:latest` no `.env` do passo 6. Sem isso, os modelos criados só são usados com `ollama run`.
+
 ### 6. Configure o arquivo `.env`
 
-Crie um arquivo `.env` na raiz do projeto. As aplicações leem esse arquivo: o Torx-Chat **não inicia sem** `LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT`, enquanto o Torx-Code usa os valores padrão da tabela quando o arquivo não existe.
+Crie um arquivo `.env` na raiz do projeto. As aplicações leem esse arquivo: o Torx-Chat **não inicia sem** `LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT`, enquanto o Torx-Code usa os valores padrão da tabela quando o arquivo não existe. O Torx-Code também aceita um `.env` em `Torx_Coder/`, usado apenas quando o da raiz não existe.
 
 ```bash
 LLM_PROVIDER=ollama
@@ -197,7 +201,7 @@ O arquivo `.env.example` versionado no repositório lista todas as variáveis co
 | `AGENT_SYSTEM_PROMPT_CHATBOT` | Torx-Chat | — | System prompt do chatbot, enviado em todas as requisições. Obrigatória. |
 | `AGENT_SYSTEM_PROMPT_CHABOT` | Torx-Chat | — | Grafia legada aceita como fallback quando `AGENT_SYSTEM_PROMPT_CHATBOT` não existe. |
 | `AGENT_SYSTEM_PROMPT` | Torx-Code | prompt interno do agente | Quando ausente, o agente usa o system prompt padrão definido em `Torx_Coder/core.py`. |
-| `TEMPERATURE` | Torx-Chat / Torx-Code | `0.7` / `0.2` | Precisa estar entre 0 e 2. |
+| `TEMPERATURE` | Torx-Chat / Torx-Code | `0.7` / `0.2` | A mesma variável vale para as duas aplicações; os valores acima são os padrões usados quando ela não existe. Precisa estar entre 0 e 2. |
 | `MAX_TOKENS` | Torx-Chat | `2048` | Enviado como `num_predict`; precisa ser positivo. |
 | `MAX_ITERATIONS` | Torx-Code | `10` | Número máximo de iterações do loop do agente; precisa ser positivo. |
 | `AGENT_MAX_CONTEXT_CHARS` | Torx-Code | `60000` | Orçamento de caracteres do histórico enviado ao modelo. Ao ultrapassar, o agente compacta resultados antigos de ferramentas e descarta turnos antigos, nunca o turno atual; precisa ser positivo. |
@@ -265,7 +269,7 @@ python3 -m pytest -q
 
 - Sistema operacional compatível com Ollama.
 - Ollama instalado.
-- Python 3.9 ou superior com `pip` (os workflows de CI usam Python 3.13).
+- Python 3.9 ou superior com `pip` (a matriz de compatibilidade do CI executa a suíte em Python 3.11, 3.12 e 3.13; os demais workflows usam 3.13).
 - Memória RAM suficiente para o modelo escolhido (o dono deste repo usa 8gb e roda o qwen2.5:3b liso com OOM killer as vezes).
 - Espaço em disco para armazenar os modelos.
 

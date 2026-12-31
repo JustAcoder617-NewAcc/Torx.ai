@@ -19,7 +19,7 @@ Priority legend: P0 (critical) → P3 (nice to have).
   argumentos, fazia `strcmp(argv[1], "1")` com `argv[1] == NULL`, terminando em
   segfault (SIGSEGV). O fonte agora reproduz o menu do binário e propaga o
   código de saída do processo filho (`WIFEXITED`/`WEXITSTATUS`). O binário
-  `TorxApp` versionado ainda corresponde ao fonte anterior (ver P1).
+  `TorxApp` versionado foi recompilado a partir desse fonte (ver P1).
 - (done) Remove stdlib packages (`hashlib`, `difflib`) from `requirements.txt` so
   dependency installation, pytest, mypy, Coverage and Dependency Audit succeed.
 - (done) Fix Ruff findings (missing/unused imports, import order, SIM102).
@@ -61,7 +61,7 @@ Priority legend: P0 (critical) → P3 (nice to have).
 ## P2
 
 - Raise coverage further in `Torx_Coder/tools.py` (90%) and `Torx_Coder/torx_coder.py`
-  (74%); total is 89% (`pytest --cov=.`). Target: exercise file operations and
+  (74%); total is 91% (`pytest --cov=.`). Target: exercise file operations and
   command-result formatting paths.
 - (done) Split `TorxApp` file/editor methods (`read_lines`, `tree_directory`, `compare_files`,
   `get_file_hash`, ...) into a focused module — the logic now lives in
@@ -83,7 +83,9 @@ Priority legend: P0 (critical) → P3 (nice to have).
 ## Known repo observations
 
 - `TorxApp` (repo root) is a prebuilt ELF launcher, not source.
-- `Run.c` is a small C launcher; `TorxApp` is its compiled artifact and is currently
-  older than the source (see P1).
+- `Run.c` is a small C launcher; `TorxApp` is its compiled artifact. The
+  committed binary matches a clean `gcc -O2 -Wall -Wextra -o TorxApp Run.c`
+  build byte for byte and `tests/test_integration.py` fails if it drifts from
+  the source again. Rebuild it after every change to `Run.c`.
 - The CTO docs directory is excluded by `rebase.sh` sparse-checkout; the files remain
   in git history and on the remote.
