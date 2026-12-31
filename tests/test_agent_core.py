@@ -655,3 +655,52 @@ def test_nudge_instruction_is_removed_when_the_request_fails(mock_post):
     ]
 
 
+def test_load_dotenv_accepts_a_utf8_bom(tmp_path, monkeypatch):
+    env_file = tmp_path / "bom.env"
+    env_file.write_bytes(b"\xef\xbb\xbfTORX_TEST_BOM=valor\n")
+    monkeypatch.delenv("TORX_TEST_BOM", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["TORX_TEST_BOM"] == "valor"
+        assert "\ufeffTORX_TEST_BOM" not in os.environ
+    finally:
+        os.environ.pop("TORX_TEST_BOM", None)
+
+
+def test_load_dotenv_accepts_export_prefix_and_inline_comments(
+    tmp_path, monkeypatch
+):
+    env_file = tmp_path / "shell.env"
+    env_file.write_text(
+        "export TORX_TEST_EXPORT=modelo:1b\t# tag removida\n"
+        "TORX_TEST_INLINE=Torx.ai:latest # modelo do chatbot\n"
+        "TORX_TEST_HASH=abc#123\n",
+        encoding="utf-8",
+    )
+    names = ["TORX_TEST_EXPORT", "TORX_TEST_INLINE", "TORX_TEST_HASH"]
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["TORX_TEST_EXPORT"] == "modelo:1b"
+        assert os.environ["TORX_TEST_INLINE"] == "Torx.ai:latest"
+        # "#" sem espaço antes faz parte do valor.
+        assert os.environ["TORX_TEST_HASH"] == "abc#123"
+        assert "export TORX_TEST_EXPORT" not in os.environ
+    finally:
+        for name in names:
+            os.environ.pop(name, None)
+
+
+def test_load_dotenv_ignores_an_undecodable_file(tmp_path, monkeypatch):
+    env_file = tmp_path / "utf16.env"
+    env_file.write_bytes("TORX_TEST_BROKEN=valor\n".encode("utf-16"))
+    monkeypatch.delenv("TORX_TEST_BROKEN", raising=False)
+
+    core._load_dotenv(env_file)
+
+    assert "TORX_TEST_BROKEN" not in os.environ

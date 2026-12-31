@@ -13,22 +13,52 @@ import requests
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
+def _parse_env_line(raw_line):
+    line = raw_line.strip()
+
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+
+    key, value = line.split("=", 1)
+    key = key.strip()
+
+    # O python-dotenv, que carrega o mesmo arquivo nas aplicações, aceita o
+    # prefixo "export" herdado dos arquivos escritos para o shell.
+    if key.startswith("export "):
+        key = key[len("export "):].strip()
+
+    value = value.strip()
+
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return key, value[1:-1]
+
+    # Comentário inline: só vale precedido de espaço, como no python-dotenv.
+    for marker in (" #", "\t#"):
+        index = value.find(marker)
+        if index != -1:
+            value = value[:index].rstrip()
+
+    return key, value
+
+
 def _load_dotenv(dotenv_path=None):
     path = ENV_PATH if dotenv_path is None else Path(dotenv_path)
 
     try:
-        with open(path, encoding="utf-8") as env_file:
+        # utf-8-sig: editores do Windows gravam .env com BOM e, sem removê-lo,
+        # a primeira chave viraria "\ufeffLLM_MODEL" e seria ignorada.
+        with open(path, encoding="utf-8-sig") as env_file:
             for raw_line in env_file:
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
+                assignment = _parse_env_line(raw_line)
+
+                if assignment is None:
                     continue
-                key, value = line.split("=", 1)
-                key = key.strip()
-                value = value.strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-                    value = value[1:-1]
-                os.environ.setdefault(key, value)
-    except OSError:
+
+                key, value = assignment
+
+                if key:
+                    os.environ.setdefault(key, value)
+    except (OSError, UnicodeDecodeError):
         pass
 
 
