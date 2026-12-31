@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,12 +55,25 @@ class AgentEvent:
     message: str
 
 
+class _TransientModelError(RuntimeError):
+    """Falha temporária ao falar com o servidor do modelo.
+
+    Só esse tipo de erro é repetido: ele cobre servidor reiniciando, modelo
+    ainda carregando na memória e limites de requisição momentâneos.
+    """
+
+
 class AgentCore:
 
     MAX_TOOL_RESULT_CHARS = 12000
     MAX_PREVIEW_CHARS = 240
     MAX_CONTEXT_CHARS = 60000
     KEEP_RECENT_TOOL_RESULTS = 3
+    MAX_RETRIES = 2
+    RETRY_BACKOFF_SECONDS = 1.0
+    RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+    MAX_IDENTICAL_TOOL_CALLS = 3
+    MAX_LOOP_CORRECTIONS = 2
     COMPACTED_TOOL_RESULT_PREFIX = "[Resultado omitido"
     COMPACTED_TOOL_RESULT_TEMPLATE = (
         COMPACTED_TOOL_RESULT_PREFIX
@@ -159,7 +173,9 @@ COMUNICAÇÃO E LIMITES
         system_prompt=None,
         on_event=None,
         timeout=180,
-        max_context_chars=None
+        max_context_chars=None,
+        max_retries=None,
+        retry_backoff=None
     ):
         _load_dotenv()
         env_model = os.getenv("AGENT_MODEL")
@@ -171,8 +187,11 @@ COMUNICAÇÃO E LIMITES
         self.on_event = on_event
         self.timeout = timeout
         self.max_context_chars = self._resolve_context_budget(max_context_chars)
+        self.max_retries = self._resolve_max_retries(max_retries)
+        self.retry_backoff = self._resolve_retry_backoff(retry_backoff)
         self.compacted_tool_results = 0
         self.dropped_turns = 0
+        self.model_request_retries = 0
         self.messages = [
             {
                 "role": "system",
@@ -670,6 +689,58 @@ COMUNICAÇÃO E LIMITES
 
         return max_context_chars
 
+    @classmethod
+    def _resolve_max_retries(cls, max_retries):
+        if max_retries is None:
+            raw = os.getenv("AGENT_MAX_RETRIES", "").strip()
+
+            if not raw:
+                return cls.MAX_RETRIES
+
+            try:
+                max_retries = int(raw)
+            except ValueError as error:
+                raise ValueError(
+                    "AGENT_MAX_RETRIES deve ser um número inteiro válido."
+                ) from error
+
+        if isinstance(max_retries, bool) or not isinstance(max_retries, int):
+            raise TypeError("O número de tentativas precisa ser um inteiro.")
+
+        if max_retries < 0:
+            raise ValueError(
+                "O número de tentativas não pode ser negativo."
+            )
+
+        return max_retries
+
+    @classmethod
+    def _resolve_retry_backoff(cls, retry_backoff):
+        if retry_backoff is None:
+            raw = os.getenv("AGENT_RETRY_BACKOFF", "").strip()
+
+            if not raw:
+                return cls.RETRY_BACKOFF_SECONDS
+
+            try:
+                retry_backoff = float(raw)
+            except ValueError as error:
+                raise ValueError(
+                    "AGENT_RETRY_BACKOFF deve ser um número válido."
+                ) from error
+
+        if isinstance(retry_backoff, bool) or not isinstance(
+            retry_backoff, (int, float)
+        ):
+            raise TypeError("O intervalo entre tentativas precisa ser numérico.")
+
+        if retry_backoff < 0:
+            raise ValueError(
+                "O intervalo entre tentativas não pode ser negativo."
+            )
+
+        return float(retry_backoff)
+
     @staticmethod
     def _sanitize(value):
         return sanitize_text(value)
@@ -706,6 +777,40 @@ COMUNICAÇÃO E LIMITES
         self.messages = self.messages[:1]
 
     def request_model(self):
+        """Pede a próxima mensagem ao modelo, repetindo falhas temporárias.
+
+        Um servidor local reiniciando, o modelo ainda carregando na memória ou
+        um 429 momentâneo não podem derrubar a tarefa inteira depois de várias
+        chamadas de ferramenta bem-sucedidas.
+        """
+
+        attempts = self.max_retries + 1
+
+        for attempt in range(1, attempts + 1):
+            try:
+                return self._request_model_once()
+            except _TransientModelError as error:
+                if attempt >= attempts:
+                    raise
+
+                delay = self.retry_backoff * (2 ** (attempt - 1))
+                self.model_request_retries += 1
+
+                self.emit(
+                    "warning",
+                    f"Falha temporária ao contatar o modelo "
+                    f"(tentativa {attempt}/{attempts}): {error} "
+                    f"Nova tentativa em {delay:.1f}s."
+                )
+
+                if delay > 0:
+                    time.sleep(delay)
+
+        raise RuntimeError(  # pragma: no cover - inalcançável
+            "Nenhuma tentativa de requisição foi executada."
+        )
+
+    def _request_model_once(self):
 
         try:
             response = requests.post(
@@ -722,15 +827,22 @@ COMUNICAÇÃO E LIMITES
                 timeout=self.timeout
             )
         except requests.Timeout as error:
-            raise RuntimeError(
+            raise _TransientModelError(
                 f"Tempo limite excedido ao aguardar resposta do modelo "
                 f"({self.base_url}): {error}"
             ) from error
         except requests.RequestException as error:
-            raise RuntimeError(
+            raise _TransientModelError(
                 f"Falha ao conectar com o servidor do modelo "
                 f"({self.base_url}): {error}"
             ) from error
+
+        if response.status_code in self.RETRYABLE_STATUS_CODES:
+            detail = response.text.strip()[:500]
+            raise _TransientModelError(
+                f"Erro HTTP {response.status_code} do servidor do modelo: "
+                f"{detail or 'sem detalhes'}"
+            )
 
         if response.status_code >= 400:
             detail = response.text.strip()[:500]
@@ -742,7 +854,8 @@ COMUNICAÇÃO E LIMITES
         try:
             data = response.json()
         except ValueError as error:
-            raise RuntimeError(
+            # Corpo truncado ou página de erro de um proxy: Vale repetir.
+            raise _TransientModelError(
                 "Resposta inválida recebida do Ollama."
             ) from error
 
@@ -791,6 +904,20 @@ COMUNICAÇÃO E LIMITES
             return parsed, None
 
         return None, "Tipo de argumentos inválido."
+
+    @staticmethod
+    def _call_signature(tool_name, arguments):
+        try:
+            rendered = json.dumps(
+                arguments,
+                sort_keys=True,
+                ensure_ascii=False,
+                default=str
+            )
+        except (TypeError, ValueError):
+            rendered = repr(arguments)
+
+        return f"{tool_name}:{rendered}"
 
     def _preview(self, value, limit=80):
         text = self._sanitize(value)
@@ -1007,6 +1134,9 @@ COMUNICAÇÃO E LIMITES
 
         nudge_count = 0
         nudge_message = None
+        last_call_signature = None
+        identical_calls = 0
+        loop_corrections = 0
 
         for iteration in range(self.max_iterations):
 
@@ -1112,6 +1242,50 @@ COMUNICAÇÃO E LIMITES
                 if parse_error is not None:
                     result = f"Erro: {parse_error}"
                     self.emit("tool_error", f"{tool_name} -> {parse_error}")
+                    self._append_tool_message(tool_name, result)
+                    continue
+
+                signature = self._call_signature(tool_name, arguments)
+
+                if signature == last_call_signature:
+                    identical_calls += 1
+                else:
+                    last_call_signature = signature
+                    identical_calls = 1
+
+                if identical_calls >= self.MAX_IDENTICAL_TOOL_CALLS:
+                    loop_corrections += 1
+
+                    if loop_corrections > self.MAX_LOOP_CORRECTIONS:
+                        result = (
+                            f"Erro: loop detectado em {tool_name}; "
+                            "a tarefa foi interrompida."
+                        )
+                        self._append_tool_message(tool_name, result)
+                        self.emit(
+                            "warning",
+                            f"Loop detectado: {tool_name} foi chamada "
+                            f"{identical_calls} vezes com os mesmos "
+                            "argumentos; a tarefa foi interrompida."
+                        )
+                        return (
+                            f"Loop de ferramentas detectado: {tool_name} foi "
+                            "chamada repetidamente com os mesmos argumentos "
+                            "sem progresso. A tarefa foi interrompida; "
+                            "reformule o pedido ou informe os dados que faltam."
+                        )
+
+                    result = (
+                        f"Erro: chamada idêntica de {tool_name} já executada "
+                        f"{identical_calls - 1} vez(es) com os mesmos "
+                        "argumentos, sem progresso. Não repita esta chamada: "
+                        "use o resultado anterior ou mude de estratégia."
+                    )
+                    self.emit(
+                        "warning",
+                        f"{tool_name} repetida sem progresso; "
+                        "solicitando outra estratégia ao modelo."
+                    )
                     self._append_tool_message(tool_name, result)
                     continue
 
