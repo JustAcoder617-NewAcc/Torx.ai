@@ -245,3 +245,28 @@ def test_request_chat_trims_the_history_before_sending(chat_app, monkeypatch):
         "antigo" not in str(message.get("content", ""))
         for message in sent["messages"]
     )
+
+
+def test_request_chat_rejects_a_stream_that_ends_without_done(chat_app, monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            return [b'{"message": {"content": "resposta parcial"}, "done": false}']
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(
+        torx_chat.requests,
+        "post",
+        lambda *args, **kwargs: FakeResponse(),
+    )
+
+    with pytest.raises(RuntimeError, match="interrompida"):
+        asyncio.run(chat_app._request_chat("oi"))
+
+    # O turno incompleto não pode virar histórico da conversa.
+    assert chat_app.messages == []
+
