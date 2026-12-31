@@ -71,6 +71,8 @@ inicialização ele verifica a conexão com `GET /api/tags` e avisa caso o model
 
 Atalhos: `Ctrl+C` sai, `Ctrl+L` limpa a tela e `Ctrl+R` reseta a conversa.
 
+Falhas temporárias do modelo (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou stream interrompido) não encerram a resposta: a requisição é repetida até `CHAT_MAX_RETRIES` vezes, com espera crescente (`CHAT_RETRY_BACKOFF`), e a mensagem do usuário continua no histórico. Erros definitivos, como `404` de modelo inexistente, são exibidos na hora.
+
 ### Torx-Code — `Torx_Coder/torx_coder.py`
 
 Agente de programação no terminal. O workspace é o diretório de onde a aplicação é executada (`Path.cwd()`), e o agente
@@ -225,10 +227,14 @@ AGENT_MAX_CONTEXT_CHARS=9216
 CHAT_MAX_CONTEXT_CHARS=24000
 AGENT_MAX_RETRIES=2
 AGENT_RETRY_BACKOFF=1.0
+CHAT_MAX_RETRIES=2
+CHAT_RETRY_BACKOFF=1.0
 ```
 
 O arquivo `.env.example` versionado no repositório lista todas as variáveis com os valores padrão; copie-o
 (`cp .env.example .env`) e ajuste o que precisar.
+
+Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e usa o padrão da tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat) continuam exigindo um valor.
 
 | Variável | Usada por | Padrão | Observações |
 | --- | --- | --- | --- |
@@ -248,6 +254,8 @@ O arquivo `.env.example` versionado no repositório lista todas as variáveis co
 | `CHAT_MAX_CONTEXT_CHARS` | Torx-Chat | `24000` | Orçamento de caracteres da conversa (inclui o system prompt). Ao ultrapassar, as mensagens mais antigas são descartadas, preservando as duas últimas; precisa ser positivo. |
 | `AGENT_MAX_RETRIES` | Torx-Code | `2` | Quantas vezes uma requisição ao modelo é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
 | `AGENT_RETRY_BACKOFF` | Torx-Code | `1.0` | Espera em segundos antes da primeira retentativa; dobra a cada tentativa seguinte (`1.0`, `2.0`, ...). `0` desativa a espera, útil em testes; precisa ser numérico e não negativo. |
+| `CHAT_MAX_RETRIES` | Torx-Chat | `2` | Quantas vezes a requisição do chat é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504, stream interrompido). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
+| `CHAT_RETRY_BACKOFF` | Torx-Chat | `1.0` | Espera em segundos antes da primeira retentativa do chat; dobra a cada tentativa seguinte (`1.0`, `2.0`, ...). `0` desativa a espera, útil em testes; precisa ser numérico e não negativo. |
 
 > No Torx-Chat o system prompt vem do `.env` e é enviado em todas as requisições. No Torx-Code o `.env` define a
 > mensagem de sistema do histórico, que é enviada na primeira posição de cada requisição; sem `AGENT_SYSTEM_PROMPT`

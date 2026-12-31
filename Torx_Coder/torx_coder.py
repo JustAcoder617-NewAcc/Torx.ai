@@ -33,7 +33,10 @@ load_dotenv(ENV_PATH, override=False)
 
 
 def get_env(name, default=""):
-    return os.getenv(name, default).strip()
+    # Valor vazio conta como não definido, igual ao AgentCore e ao README:
+    # `MAX_ITERATIONS=` no .env não pode derrubar a aplicação com um erro de
+    # configuração enquanto o agente usa o padrão para o mesmo caso.
+    return os.getenv(name, default).strip() or default
 
 
 def get_int_env(name, default):

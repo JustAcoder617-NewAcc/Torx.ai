@@ -25,7 +25,10 @@ load_dotenv(ENV_PATH)
 
 
 def get_env(name: str, default: str = "") -> str:
-    return os.getenv(name, default).strip()
+    # Valor vazio conta como não definido, igual ao AgentCore e ao README:
+    # `TEMPERATURE=` no .env não pode derrubar a aplicação com um erro de
+    # configuração enquanto o agente usa o padrão para o mesmo caso.
+    return os.getenv(name, default).strip() or default
 
 
 def get_int_env(name: str, default: int) -> int:
@@ -61,6 +64,15 @@ def normalize_model_name(name: str) -> str:
     return name
 
 
+# Códigos HTTP que indicam servidor reiniciando, modelo ainda carregando ou
+# limite de requisição momentâneo: vale repetir a requisição.
+RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+
+
+class _TransientChatError(RuntimeError):
+    """Falha temporária ao falar com o Ollama; a requisição pode ser repetida."""
+
+
 # ============================================================
 # TORX AI - CHATBOT
 # ============================================================
@@ -72,6 +84,8 @@ class TorxChatApp(App):
 
     MAX_CONTEXT_CHARS = 24000
     KEEP_RECENT_MESSAGES = 2
+    MAX_RETRIES = 2
+    RETRY_BACKOFF_SECONDS = 1.0
 
     CSS = """
     Screen {
@@ -196,6 +210,14 @@ class TorxChatApp(App):
             "CHAT_MAX_CONTEXT_CHARS",
             self.MAX_CONTEXT_CHARS
         )
+        self.max_retries = get_int_env(
+            "CHAT_MAX_RETRIES",
+            self.MAX_RETRIES
+        )
+        self.retry_backoff = get_float_env(
+            "CHAT_RETRY_BACKOFF",
+            self.RETRY_BACKOFF_SECONDS
+        )
 
         if self.provider != "ollama":
             raise RuntimeError(
@@ -238,8 +260,19 @@ class TorxChatApp(App):
                 "CHAT_MAX_CONTEXT_CHARS deve ser positivo."
             )
 
+        if self.max_retries < 0:
+            raise ValueError(
+                "CHAT_MAX_RETRIES não pode ser negativo."
+            )
+
+        if self.retry_backoff < 0:
+            raise ValueError(
+                "CHAT_RETRY_BACKOFF não pode ser negativo."
+            )
+
 
         self.messages = []
+        self.model_request_retries = 0
         self.busy = False
 
     # ========================================================
@@ -778,6 +811,162 @@ class TorxChatApp(App):
     # COMUNICAÇÃO COM O OLLAMA
     # ========================================================
 
+    @staticmethod
+    def _is_transient(error):
+
+        if isinstance(error, _TransientChatError):
+            return True
+
+        if isinstance(error, requests.exceptions.HTTPError):
+            status = getattr(
+                getattr(error, "response", None),
+                "status_code",
+                None
+            )
+
+            return status in RETRYABLE_STATUS_CODES
+
+        return isinstance(
+            error,
+            (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError,
+            )
+        )
+
+    def _notify_retry(self, error, attempt, attempts, delay):
+
+        # A UI pode não estar montada (uso programático/testes): o aviso é
+        # apenas informativo e não pode derrubar a requisição.
+        if not self.is_running:
+            return
+
+        self.write_log(
+            "WARNING",
+            f"Falha temporária ao contatar o Ollama "
+            f"(tentativa {attempt}/{attempts}): {error} "
+            f"Nova tentativa em {delay:.1f}s.",
+            "yellow"
+        )
+
+        self.set_status(
+            "RECONNECTING...",
+            "#f59e0b"
+        )
+
+    async def _request_chat_with_retries(self, messages):
+
+        attempts = self.max_retries + 1
+
+        for attempt in range(1, attempts + 1):
+
+            try:
+                return await asyncio.to_thread(self._post_chat, messages)
+
+            except Exception as error:
+
+                if not self._is_transient(error) or attempt >= attempts:
+                    raise
+
+                delay = self.retry_backoff * (2 ** (attempt - 1))
+                self.model_request_retries += 1
+
+                self._notify_retry(error, attempt, attempts, delay)
+
+                if delay > 0:
+                    await asyncio.sleep(delay)
+
+        raise RuntimeError(  # pragma: no cover - inalcançável
+            "Nenhuma tentativa de requisição foi executada."
+        )
+
+    def _post_chat(self, messages):
+        """Executa uma requisição de streaming ao Ollama e devolve o texto."""
+
+        response = requests.post(
+            f"{self.base_url}/api/chat",
+
+            json={
+                "model": self.model,
+                "messages": messages,
+                "stream": True,
+
+                "options": {
+                    "temperature": self.temperature,
+                    "num_predict": self.max_tokens
+                }
+            },
+
+            stream=True,
+            timeout=(10, 180)
+        )
+
+        # close() também precisa rodar quando raise_for_status() falha;
+        # sem isso a conexão do stream fica presa no pool a cada erro HTTP.
+        try:
+
+            response.raise_for_status()
+
+            chunks = []
+            completed = False
+
+            for line in response.iter_lines():
+
+                if not line:
+                    continue
+
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError as error:
+                    # Linha ilegível: corpo truncado ou página de erro de
+                    # um proxy. O turno precisa ser descartado inteiro.
+                    raise _TransientChatError(
+                        "A resposta do Ollama foi interrompida antes do "
+                        "fim; tente novamente."
+                    ) from error
+
+                if not isinstance(data, dict):
+                    raise RuntimeError(  # noqa: TRY004 - validação de resposta da API
+                        "Resposta inválida recebida do Ollama."
+                    )
+
+                if data.get("error"):
+                    raise RuntimeError(
+                        f"Erro do Ollama: {data['error']}"
+                    )
+
+                message = data.get("message", {})
+
+                content = (
+                    message.get("content", "")
+                    if isinstance(message, dict)
+                    else ""
+                )
+
+                if isinstance(content, str) and content:
+                    chunks.append(content)
+
+                if data.get("done", False):
+                    completed = True
+                    break
+
+            # O Ollama sempre encerra o stream com "done". Sem esse
+            # marcador a conexão caiu no meio da geração: guardar o texto
+            # parcial como resposta faria a conversa seguir com um turno
+            # incompleto.
+            if not completed:
+                raise _TransientChatError(
+                    "A resposta do Ollama foi interrompida antes do fim; "
+                    "tente novamente."
+                )
+
+            return "".join(chunks).strip()
+
+        finally:
+
+            response.close()
+
     async def _request_chat(self, prompt: str):
 
         user_message = {
@@ -800,94 +989,9 @@ class TorxChatApp(App):
             *self.messages
         ]
 
-        def call():
-
-            response = requests.post(
-                f"{self.base_url}/api/chat",
-
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "stream": True,
-
-                    "options": {
-                        "temperature": self.temperature,
-                        "num_predict": self.max_tokens
-                    }
-                },
-
-                stream=True,
-                timeout=(10, 180)
-            )
-
-            # close() também precisa rodar quando raise_for_status() falha;
-            # sem isso a conexão do stream fica presa no pool a cada erro HTTP.
-            try:
-
-                response.raise_for_status()
-
-                chunks = []
-                completed = False
-
-                for line in response.iter_lines():
-
-                    if not line:
-                        continue
-
-                    try:
-                        data = json.loads(line)
-                    except json.JSONDecodeError as error:
-                        # Linha ilegível: corpo truncado ou página de erro de
-                        # um proxy. O turno precisa ser descartado inteiro.
-                        raise RuntimeError(
-                            "A resposta do Ollama foi interrompida antes do "
-                            "fim; tente novamente."
-                        ) from error
-
-                    if not isinstance(data, dict):
-                        raise RuntimeError(  # noqa: TRY004 - validação de resposta da API
-                            "Resposta inválida recebida do Ollama."
-                        )
-
-                    if data.get("error"):
-                        raise RuntimeError(
-                            f"Erro do Ollama: {data['error']}"
-                        )
-
-                    message = data.get("message", {})
-
-                    content = (
-                        message.get("content", "")
-                        if isinstance(message, dict)
-                        else ""
-                    )
-
-                    if isinstance(content, str) and content:
-                        chunks.append(content)
-
-                    if data.get("done", False):
-                        completed = True
-                        break
-
-                # O Ollama sempre encerra o stream com "done". Sem esse
-                # marcador a conexão caiu no meio da geração: guardar o texto
-                # parcial como resposta faria a conversa seguir com um turno
-                # incompleto.
-                if not completed:
-                    raise RuntimeError(
-                        "A resposta do Ollama foi interrompida antes do fim; "
-                        "tente novamente."
-                    )
-
-                return "".join(chunks).strip()
-
-            finally:
-
-                response.close()
-
         try:
 
-            answer = await asyncio.to_thread(call)
+            answer = await self._request_chat_with_retries(messages)
 
             if not answer:
                 answer = "(sem resposta)"

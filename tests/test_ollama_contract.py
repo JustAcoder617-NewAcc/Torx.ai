@@ -17,6 +17,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import requests
 
 from Torx_Chat.torx_chat import TorxChatApp
 from Torx_Coder.core import AgentCore
@@ -40,6 +41,8 @@ CONFIG_VARS = [
     "CHAT_MAX_CONTEXT_CHARS",
     "AGENT_MAX_RETRIES",
     "AGENT_RETRY_BACKOFF",
+    "CHAT_MAX_RETRIES",
+    "CHAT_RETRY_BACKOFF",
 ]
 
 
@@ -382,3 +385,45 @@ def test_coder_reports_an_offline_server(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="Falha ao conectar"):
         agent.chat("oi")
+
+
+def test_chat_retries_a_transient_server_error(monkeypatch):
+    replies = [
+        {"status": 503, "body": "modelo carregando"},
+        {
+            "chunks": [
+                {"message": {"role": "assistant", "content": "Pronto."}, "done": True}
+            ]
+        },
+    ]
+
+    with StubOllama(replies=replies) as stub:
+        app = _chat_app(
+            monkeypatch, stub.base_url, CHAT_RETRY_BACKOFF="0"
+        )
+        answer = asyncio.run(app._request_chat("oi"))
+        requests_made = stub.chat_requests()
+
+    assert answer == "Pronto."
+    assert len(requests_made) == 2
+    assert app.model_request_retries == 1
+    assert app.messages == [
+        {"role": "user", "content": "oi"},
+        {"role": "assistant", "content": "Pronto."},
+    ]
+
+
+def test_chat_does_not_retry_a_missing_model(monkeypatch):
+    replies = [{"status": 404, "body": '{"error":"model not found"}'}]
+
+    with StubOllama(replies=replies) as stub:
+        app = _chat_app(monkeypatch, stub.base_url, CHAT_RETRY_BACKOFF="0")
+
+        with pytest.raises(requests.exceptions.HTTPError):
+            asyncio.run(app._request_chat("oi"))
+
+        requests_made = stub.chat_requests()
+
+    assert len(requests_made) == 1
+    assert app.model_request_retries == 0
+    assert app.messages == []

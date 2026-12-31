@@ -215,3 +215,28 @@ def test_thinking_block_is_separated_from_the_answer(tmp_path, monkeypatch):
     texts = asyncio.run(scenario())
 
     assert any("TORX >" in text and "────" in text for text in texts)
+
+
+def test_empty_configuration_values_fall_back_to_the_documented_defaults(
+    monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    for name in (
+        "LLM_PROVIDER",
+        "OLLAMA_BASE_URL",
+        "MAX_ITERATIONS",
+        "TEMPERATURE",
+        "AGENT_MODEL",
+        "LLM_MODEL",
+        "AGENT_SYSTEM_PROMPT",
+    ):
+        monkeypatch.setenv(name, "")
+
+    app = TorxApp()
+
+    assert app.provider == "ollama"
+    assert app.base_url == "http://localhost:11434"
+    assert app.max_iterations == 10
+    assert app.temperature == 0.2
+    assert app.model == "qwen2.5-coder:3b"
+    assert app.system_prompt is None
