@@ -280,3 +280,20 @@
 - Rationale: a mis-copied `old_string` is the most common tool failure of the agent, and
   a bare "not found" leaves the model retrying the same text. The hint turns the failure
   into a correction. The bounds keep a large file from making an error path expensive.
+
+### D27. Group `GITHUB_STEP_SUMMARY` echoes instead of suppressing SC2129
+
+- Decision: every summary step writes through one `{ ... } >> "$GITHUB_STEP_SUMMARY"`
+  block.
+- Rationale: CI runs actionlint with shellcheck, and `SC2129` is raised per step, not per
+  file. Grouping is the form shellcheck itself recommends, keeps the number of file
+  opens to one, and needs no suppression comment. `actionlint` must be run with
+  shellcheck installed locally, otherwise this gate looks green when it is not.
+
+### D28. Keep an `AGENTS.md` next to the CTO log
+
+- Decision: add `AGENTS.md` at the repository root with the gate commands and the
+  operational traps of this repo.
+- Rationale: the expensive mistakes of this run were environmental (`mutants/` breaking
+  `pytest` collection, actionlint without shellcheck), not conceptual. They belong where
+  the next agent looks first.

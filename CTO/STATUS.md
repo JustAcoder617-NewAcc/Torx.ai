@@ -25,15 +25,26 @@ Working branch: `ai-cto`
   | Dead Code Detection (vulture) | unused `exc_info` parameter in `tests/test_ollama_contract.py` |
   | Documentation Quality Check | `README.md` merged from `main` had lines over 120 columns and fenced blocks without surrounding blank lines |
 
+A second round was needed after the first push: `actionlint` and
+`actions-workflow-validation` were still red, because CI runs actionlint **with
+shellcheck** and every step that appended to `GITHUB_STEP_SUMMARY` line by line raised
+`SC2129`. The plain `actionlint` binary in this sandbox has no shellcheck, which is why
+the gate looked green locally. Ten workflows now group their echoes into a single
+redirect, and shellcheck 0.10 was installed here so the same check can be reproduced.
+A third pass merged PR #22 and PR #23 from `main`; PR #22 reintroduced two README
+paragraphs above the limit, which were rewrapped. CI on the final head is 23 of 23
+green.
+
 ## Verified results (run locally, real execution)
 
 Environment: `/workspace/venv` on Python 3.13, `mutmut 3.10.0`, `semgrep 1.190.0`,
-`actionlint 1.7.7`.
+`actionlint 1.7.7`, `shellcheck 0.10.0` (added this run so actionlint runs the same
+checks as CI).
 
 | Check | Command | Result |
 | ----- | ------- | ------ |
-| pytest | `pytest -q` | Pass — 227 passed |
-| Coverage | `pytest -q --cov=. --cov-fail-under=85` | Pass — 92.34% total (floor 85) |
+| pytest | `pytest -q` | Pass — 246 passed (after merging PR #22) |
+| Coverage | `pytest -q --cov=. --cov-fail-under=85` | Pass — 92.77% total (floor 85) |
 | Ruff | `ruff check .` | Pass — All checks passed |
 | mypy | `mypy --ignore-missing-imports Torx_Chat/torx_chat.py Torx_Coder` | Pass — 6 files, no issues |
 | Bandit | `bandit -r Torx_Chat/torx_chat.py Torx_Coder --severity-level medium` | Pass — 0 issues |
@@ -42,7 +53,7 @@ Environment: `/workspace/venv` on Python 3.13, `mutmut 3.10.0`, `semgrep 1.190.0
 | pymarkdown | `pymarkdown -c .pymarkdown.json scan --recurse "**/*.md"` | Pass — exit 0 |
 | Docs links | link check from `documentation-check.yml` | Pass — all local links valid |
 | yamllint | yamllint over `.github/workflows/` with the workflow config | Pass — exit 0 |
-| actionlint | `actionlint` | Pass — exit 0 |
+| actionlint | `actionlint` with shellcheck on `PATH` | Pass — exit 0 (fails without the grouped echoes) |
 | Semgrep | `semgrep scan --config p/python --config p/security-audit --config p/owasp-top-ten --error` | Pass — 0 findings in 244 rules / 51 files |
 | mutmut | `mutmut run` | Ran to completion — 2097 mutants, 1007 killed, 1075 not killed, 11 timeout, 4 survived |
 | Build | `python -m build --outdir dist` | Pass — sdist + wheel |
@@ -84,6 +95,13 @@ Environment: `/workspace/venv` on Python 3.13, `mutmut 3.10.0`, `semgrep 1.190.0
 8. **Tests.** 5 new tests for the context window (defaults, env scaling, explicit
    override, invalid values, request payload), 3 for the edit hint and 1 for the
    English action-promise detection.
+9. **Workflow linter (P0, second round).** The ten `GITHUB_STEP_SUMMARY` steps that
+   tripped `SC2129` now write through a single grouped redirect. No rule was disabled.
+10. **README lint regression.** PR #22 reintroduced two single-line paragraphs above the
+    120-column limit; both were rewrapped word for word.
+11. **`AGENTS.md`.** The gate commands and the traps that cost time in this run
+    (`mutants/` breaking `pytest` collection, package-qualified imports, shellcheck in
+    CI, SHA pins, the Markdown limit, the `TorxApp` rebuild rule).
 
 ## Deliberate non-changes
 
@@ -100,6 +118,10 @@ Environment: `/workspace/venv` on Python 3.13, `mutmut 3.10.0`, `semgrep 1.190.0
 - Mutation score is 48% (1007 killed of 2097) with the current focused selection
   (`tests/test_agent_core.py`). The workflow reports the score but does not gate on it;
   widening the selection is the prerequisite.
+- `mutmut run` leaves a `mutants/` tree whose copied tests share basenames with
+  `tests/`, so a later `pytest` run aborts with "import file mismatch" until it is
+  deleted. Documented in `AGENTS.md`; not fixed in configuration because mutmut needs
+  those paths to stay collectable inside `mutants/`.
 - `Torx_Chat/torx_chat.py` UI paths remain around 60% coverage.
 - No real Ollama smoke test in this sandbox: the model integration is covered by a stub
   server that speaks the same NDJSON protocol, not by a live model.
@@ -110,5 +132,6 @@ Environment: `/workspace/venv` on Python 3.13, `mutmut 3.10.0`, `semgrep 1.190.0
 - Implemented locally: yes
 - Committed locally: yes
 - Pushed to GitHub: yes
-- Pull Request: `ai-cto` → `main`
-- Merged into `main`: no — awaiting the owner's review
+- Pull Requests: #23 (merged) and #27 (`ai-cto` → `main`) for the second round
+- CI on #27 head `60a7f4d`: 23 of 23 checks pass
+- Merged into `main`: #23 yes; #27 awaiting the owner's review
