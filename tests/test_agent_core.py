@@ -1,3 +1,4 @@
+import io
 import os
 from unittest.mock import patch
 
@@ -893,3 +894,72 @@ def test_load_dotenv_ignores_an_undecodable_file(tmp_path, monkeypatch):
     core._load_dotenv(env_file)
 
     assert "TORX_TEST_BROKEN" not in os.environ
+
+
+def _parse_env_value(raw_line):
+    assignment = core._parse_env_line(raw_line)
+    return None if assignment is None else assignment[1]
+
+
+def test_env_parser_matches_python_dotenv_quoting():
+    dotenv_values = pytest.importorskip("dotenv").dotenv_values
+
+    samples = [
+        'KEY="valor"',
+        'KEY="valor" # comentario',
+        "KEY='valor'  # comentario",
+        "KEY=valor # comentario",
+        'KEY="valor # nao e comentario"',
+        'export KEY="valor" # c',
+        'KEY="valor"# sem espaco',
+        "KEY=abc#123",
+        'KEY=""',
+        'KEY="a=b"',
+        'KEY="v"x',
+        'KEY="unclosed',
+        'KEY="a\\"b"',
+        "KEY='a\\'b'",
+        "KEY='a\\nb'",
+        'KEY=#abc',
+        'KEY= #abc',
+    ]
+
+    for sample in samples:
+        expected = dotenv_values(stream=io.StringIO(sample + "\n")).get("KEY")
+        assert _parse_env_value(sample) == expected, sample
+
+
+def test_load_dotenv_drops_quotes_before_an_inline_comment(tmp_path, monkeypatch):
+    env_file = tmp_path / "quoted.env"
+    env_file.write_text(
+        'AGENT_MODEL="qwen2.5-coder:3b"  # modelo do agente\n'
+        "export MODEL_QUOTED='Torx.ai:latest'\t# tag fixa\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_QUOTED", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["AGENT_MODEL"] == "qwen2.5-coder:3b"
+        assert os.environ["MODEL_QUOTED"] == "Torx.ai:latest"
+    finally:
+        os.environ.pop("AGENT_MODEL", None)
+        os.environ.pop("MODEL_QUOTED", None)
+
+
+def test_agent_model_ignores_quotes_and_trailing_comment(tmp_path, monkeypatch):
+    env_file = tmp_path / "app.env"
+    env_file.write_text(
+        'AGENT_MODEL="modelo-do-app"  # comentario\n', encoding="utf-8"
+    )
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert make_agent().model == "modelo-do-app"
+    finally:
+        os.environ.pop("AGENT_MODEL", None)
+

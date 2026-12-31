@@ -13,6 +13,69 @@ import requests
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
+_ENV_ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
+
+# Em aspas simples o python-dotenv só decodifica \\ e \'; as demais sequências
+# continuam literais.
+_ENV_SINGLE_QUOTE_ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+}
+
+
+def _split_quoted_value(value):
+    """Separa o conteúdo de um valor entre aspas do que vem depois delas.
+
+    Devolve `(conteúdo, resto)` ou `None` quando as aspas não fecham.
+    """
+
+    quote = value[0]
+    index = 1
+
+    while index < len(value):
+        char = value[index]
+
+        if char == "\\":
+            index += 2
+            continue
+
+        if char == quote:
+            return value[1:index], value[index + 1:]
+
+        index += 1
+
+    return None
+
+
+def _unescape_quoted_value(value, quote):
+    escapes = _ENV_ESCAPES if quote == '"' else _ENV_SINGLE_QUOTE_ESCAPES
+    result = []
+    index = 0
+
+    while index < len(value):
+        char = value[index]
+
+        if char == "\\" and index + 1 < len(value):
+            replacement = escapes.get(value[index + 1])
+
+            if replacement is not None:
+                result.append(replacement)
+                index += 2
+                continue
+
+        result.append(char)
+        index += 1
+
+    return "".join(result)
+
+
 def _parse_env_line(raw_line):
     line = raw_line.strip()
 
@@ -27,10 +90,31 @@ def _parse_env_line(raw_line):
     if key.startswith("export "):
         key = key[len("export "):].strip()
 
+    # "#" só abre comentário quando há um espaço antes dele; logo, um "#" que
+    # já é o primeiro caractere depois do "=" é literal (`K=#x`) ou abre um
+    # comentário que esvazia o valor (`K= #x`).
+    starts_with_comment = value[:1].isspace() and value.lstrip().startswith("#")
+
     value = value.strip()
 
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        return key, value[1:-1]
+    if starts_with_comment:
+        return key, ""
+
+    if value[:1] in ("'", '"'):
+        quoted = _split_quoted_value(value)
+
+        if quoted is None:
+            return None
+
+        inner, remainder = quoted
+        remainder = remainder.strip()
+
+        # Depois das aspas só pode vir o fim da linha ou um comentário; o
+        # python-dotenv descarta a linha quando há qualquer outro texto.
+        if remainder and not remainder.startswith("#"):
+            return None
+
+        return key, _unescape_quoted_value(inner, value[0])
 
     # Comentário inline: só vale precedido de espaço, como no python-dotenv.
     for marker in (" #", "\t#"):
