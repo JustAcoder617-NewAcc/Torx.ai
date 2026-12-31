@@ -145,3 +145,107 @@
   exigir cobertura de código de UI. As versões fixas evitam que uma nova release de lint
   quebre o CI sem nenhuma alteração de código no repositório.
 - Nenhum limite existente foi reduzido e nenhuma regra foi afrouxada.
+
+## 2026-12-31 — CI recovery, run 4
+
+### D13. Fix each failing workflow from its own job log, not from the task brief
+
+- Decision: read the failed job log for all six failing workflows before editing
+  anything.
+- Rationale: the brief listed pytest, Ruff, mypy, Coverage and Dependency Audit, which
+  already pass on `main`. Building on that premise would have meant "fixing" green
+  checks. The real failures were Build & Package Validation, Dead Code Detection,
+  Documentation Quality Check, GitHub Actions Workflow Linter, Mutation Testing and
+  Semgrep — each with a different root cause.
+
+### D14. Add real packaging metadata instead of a fake `setup.py`
+
+- Decision: add `pyproject.toml` with the setuptools backend and `dynamic = ["version"]`
+  reading `VERSION`; add the missing `Torx_Chat/__init__.py`.
+- Rationale: `python -m build` refuses to build a directory with neither `pyproject.toml`
+  nor `setup.py`. A `setup.py` shim would have hidden the real gap and kept package
+  metadata unmaintained.
+- Rejected: declaring an SPDX license. `license.md` states the license is not published,
+  so any identifier would be a false claim. `license-files` ships the real file.
+- Rejected: packaging `Torx_Configs`. It holds two Modelfiles used only by the
+  integration tests, not importable code.
+
+### D15. `# noqa: N999` for `Torx_Chat/__init__.py`
+
+- Decision: keep the non-PEP8 package name and suppress N999 with the same comment
+  already used by `Torx_Coder/__init__.py`.
+- Rationale: renaming either package would break `Run.c` (`python3 -m Torx_Coder...`),
+  the pinned launcher and every documented command.
+
+### D16. Scope vulture to Python sources
+
+- Decision: scan `Torx_Chat Torx_Coder tests`, not `Torx_Configs TorxApp`.
+- Rationale: vulture parses Python; a directory of Modelfiles and an ELF binary made the
+  scan fail. The confidence threshold (90) is unchanged, and `tests` is now included so
+  dead fixtures and helpers are also caught.
+
+### D17. Configure mutmut in `setup.cfg` and keep a focused test selection
+
+- Decision: move all mutmut options to `[mutmut]` and run plain `mutmut run`; the test
+  selection stays `tests/test_agent_core.py` with `mutate_only_covered_lines`.
+- Rationale: mutmut 3 removed `--paths-to-mutate`. A full 1884-mutant run takes ~2
+  minutes locally with the focused selection (15.86 mutations/second); running all 181
+  tests per mutant does not fit a GitHub job budget. The job timeout was raised to 45
+  minutes for headroom.
+- Trade-off, recorded as a limitation: mutants exercised only by `test_tools.py` or
+  `test_integration.py` are not evaluated today. Widening is a backlog item, and a
+  score gate only makes sense after that.
+
+### D18. One line-length policy expressed identically in both Markdown linters
+
+- Decision: `.markdownlint-cli2.yaml` and `.pymarkdown.json` both use 120 columns and both
+  exempt code blocks, tables and headings. MD013 is left enabled in markdownlint and
+  disabled in pymarkdown.
+- Rationale: two linters checking the same rule with different defaults is a
+  configuration bug, not a quality gate. Fixing the documents to satisfy both at their
+  default 80 columns would have fragmented long Portuguese prose and broken inline code
+  spans; instead the long lines were rewrapped at 120 and verified to be identical after
+  whitespace normalisation.
+- Why pymarkdown gives up MD013: its `tables`/`table_line_length` options are read but the
+  fast path compares against the *minimum* configured length, so a table exemption cannot
+  take effect. MD013 is still enforced at 120 over the same files by markdownlint.
+
+### D19. Fix the documentation structure rather than disabling the rules
+
+- Decision: repair duplicate H1s, heading-level jumps, list/fence/blockquote spacing and
+  emphasis-as-heading in `SECURITY.md`, `license.md` and `README.md`.
+- Rationale: these were genuine rendering defects (GitHub shows multiple top-level
+  sections as one document with several titles). Suppressing MD025/MD001 would have hidden
+  them.
+
+### D20. Allow `on` as a truthy value instead of rewriting every trigger
+
+- Decision: add `truthy: {allowed-values: ["true","false","on"], check-keys: false}` to
+  the yamllint configuration in `actions-linter.yml`.
+- Rationale: `on:` is correct GitHub Actions syntax; YAML 1.1 reads it as the boolean
+  `true`. Quoting every trigger would be cosmetic churn on 20 workflow files.
+
+### D21. Replace deprecated `fail_on_error` and grant `checks: write`
+
+- Decision: use `fail_level: error` and add `checks: write` to the job permissions.
+- Rationale: actionlint flagged `fail_on_error` as deprecated, and the `github-check`
+  reporter cannot publish results with a read-only token. The rest of the workflow keeps
+  `contents: read`; the extra scope is limited to this job.
+
+### D22. Pin every action to a commit SHA and let dependabot keep them current
+
+- Decision: replace all 42 mutable tags with full SHAs plus a `# vN` comment; add
+  `cooldown: default-days: 7` to both dependabot ecosystems.
+- Rationale: a mutable tag lets an upstream compromise change what runs in CI without any
+  change in this repository. The tag comment keeps the diff readable.
+- Consequence: the SHA and the comment must be updated together; this is documented in
+  the backlog and in `CTO/STATUS.md`.
+
+### D23. `fgets` instead of suppressing the `scanf` finding
+
+- Decision: read the menu choice with `fgets` plus `strcspn` newline trimming, and rebuild
+  the committed `TorxApp`.
+- Rationale: `scanf("%15s", …)` was not a real overflow, but `fgets` is the better
+  primitive for line-oriented interactive input and removes the finding without a
+  `nosemgrep` comment. `tests/test_integration.py` compares the committed binary with a
+  clean build of `Run.c`, so the rebuild was mandatory.

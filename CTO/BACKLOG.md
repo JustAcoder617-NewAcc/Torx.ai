@@ -1,10 +1,20 @@
 # Torx.ai — CTO Backlog
 
-Last updated: 2026-12-31 (run 3)
+Last updated: 2026-12-31 (run 4)
 
 Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P0
+
+- (done) Seis workflows falhavam no `main` e cada um tinha uma causa real, reproduzida
+  a partir do log do job: Build & Package Validation (não havia `pyproject.toml`),
+  Dead Code Detection (vulture recebia um diretório de Modelfiles e um binário ELF e
+  abortava), Documentation Quality Check (`markdownlint-cli2` instalado via pip, pacote
+  que só existe no npm), GitHub Actions Workflow Linter (yamllint `truthy` em `on:`,
+  arquivos começando com linha em branco e `fail_on_error` obsoleto no actionlint),
+  Mutation Testing (`--paths-to-mutate` removido no mutmut 3) e Semgrep (43 tags móveis
+  em `uses:`, `cooldown` ausente no dependabot e um `scanf` em `Run.c`). Nenhum workflow
+  foi desativado, nenhum teste removido e nenhum limite foi baixado.
 
 - (done) `Tools` chamava métodos que não existiam em `Workspace`. As ferramentas
   `create_directory`, `rename_file`, `copy_file`, `move_file`, `read_lines`,
@@ -60,8 +70,16 @@ Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P2
 
+- Mutation score em 44% (830 de 1884 mutantes mortos). A maioria dos sobreviventes está
+  em ramos de `core.py` (dotenv, mensagens de erro) que nenhum teste verifica. Antes de
+  fixar um piso, ampliar a seleção de testes do mutmut além de `tests/test_agent_core.py`.
+- Manter os SHAs fixados em `uses:` atualizados junto com o comentário `# vN`; o
+  dependabot propõe a atualização com cooldown de 7 dias.
+- Padronizar `actions/checkout` e `actions/setup-python` em uma única major em todos
+  os workflows: hoje há uma mistura pré-existente de v6 e v7 (preservada ao fixar os
+  SHAs, para não misturar mudança de versão com mudança de segurança).
 - Raise coverage further in `Torx_Coder/tools.py` (90%) and `Torx_Coder/torx_coder.py`
-  (74%); total is 89% (`pytest --cov=.`). Target: exercise file operations and
+  (74%); total is 91% (`pytest --cov=.`). Target: exercise file operations and
   command-result formatting paths.
 - (done) Split `TorxApp` file/editor methods (`read_lines`, `tree_directory`, `compare_files`,
   `get_file_hash`, ...) into a focused module — the logic now lives in
@@ -83,7 +101,7 @@ Priority legend: P0 (critical) → P3 (nice to have).
 ## Known repo observations
 
 - `TorxApp` (repo root) is a prebuilt ELF launcher, not source.
-- `Run.c` is a small C launcher; `TorxApp` is its compiled artifact and is currently
-  older than the source (see P1).
+- `Run.c` is a small C launcher; `TorxApp` is its compiled artifact and was rebuilt in
+  run 4, so the two are in sync.
 - The CTO docs directory is excluded by `rebase.sh` sparse-checkout; the files remain
   in git history and on the remote.
