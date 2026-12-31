@@ -1,0 +1,66 @@
+
+name: Dead Code Detection
+
+on:
+  pull_request:
+    branches:
+      - main
+      - ai-cto
+      - ai-bughunter
+
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+  schedule:
+    - cron: "47 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dead-code-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dead-code:
+    name: dead-code-analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install Vulture
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install vulture
+
+      - name: Analyze dead code
+        run: |
+          vulture \
+            Torx_Chat \
+            Torx_Coder \
+            Torx_Configs \
+            TorxApp \
+            --min-confidence 90 \
+            --sort-by-size
+
+      - name: Dead Code Summary
+        if: always()
+        run: |
+          echo "## Dead Code Detection" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
+          echo "Scanner: Vulture" >> "$GITHUB_STEP_SUMMARY"
+          echo "Minimum confidence: 90%" >> "$GITHUB_STEP_SUMMARY"
+          echo "Review job logs for potentially unused code." >> "$GITHUB_STEP_SUMMARY"
