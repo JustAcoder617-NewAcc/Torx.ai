@@ -43,9 +43,11 @@ jobs:
       - name: Secret Detection Summary
         if: always()
         run: |
-          echo "## Gitleaks Secret Detection" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scanner: Gitleaks" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scope: Git repository and commit history" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review the job result for detected secrets." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Gitleaks Secret Detection"
+            echo ""
+            echo "Repository: Torx.ai"
+            echo "Scanner: Gitleaks"
+            echo "Scope: Git repository and commit history"
+            echo "Review the job result for detected secrets."
+          } >> "$GITHUB_STEP_SUMMARY"

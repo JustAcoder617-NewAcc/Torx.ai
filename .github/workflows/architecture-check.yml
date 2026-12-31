@@ -169,8 +169,10 @@ jobs:
       - name: Architecture Summary
         if: always()
         run: |
-          echo "## Architecture Dependency Check" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Checks: Circular imports and Python syntax" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review logs for detected architectural problems." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Architecture Dependency Check"
+            echo ""
+            echo "Repository: Torx.ai"
+            echo "Checks: Circular imports and Python syntax"
+            echo "Review logs for detected architectural problems."
+          } >> "$GITHUB_STEP_SUMMARY"

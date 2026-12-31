@@ -105,9 +105,11 @@ jobs:
       - name: License Compliance Summary
         if: always()
         run: |
-          echo "## License Compliance Check" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scanner: pip-licenses" >> "$GITHUB_STEP_SUMMARY"
-          echo "Report: torx-license-report" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review the generated report for license information." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## License Compliance Check"
+            echo ""
+            echo "Repository: Torx.ai"
+            echo "Scanner: pip-licenses"
+            echo "Report: torx-license-report"
+            echo "Review the generated report for license information."
+          } >> "$GITHUB_STEP_SUMMARY"

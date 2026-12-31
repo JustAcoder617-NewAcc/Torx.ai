@@ -73,8 +73,10 @@ jobs:
       - name: Compatibility Summary
         if: always()
         run: |
-          echo "## Python Compatibility Matrix" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Python version: ${{ matrix.python-version }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review the job logs for validation results." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Python Compatibility Matrix"
+            echo ""
+            echo "Python version: ${{ matrix.python-version }}"
+            echo "Repository: Torx.ai"
+            echo "Review the job logs for validation results."
+          } >> "$GITHUB_STEP_SUMMARY"

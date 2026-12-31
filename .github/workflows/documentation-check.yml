@@ -117,8 +117,10 @@ jobs:
       - name: Documentation Summary
         if: always()
         run: |
-          echo "## Documentation Quality Check" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Checks: Markdown lint, syntax and local links" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review job logs for validation results." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Documentation Quality Check"
+            echo ""
+            echo "Repository: Torx.ai"
+            echo "Checks: Markdown lint, syntax and local links"
+            echo "Review job logs for validation results."
+          } >> "$GITHUB_STEP_SUMMARY"
