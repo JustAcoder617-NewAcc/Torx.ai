@@ -110,7 +110,7 @@ def launcher(tmp_path):
 
 def _fake_python(tmp_path, exit_code=0):
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(parents=True)
     log = tmp_path / "argv.log"
     script = bindir / "python3"
     script.write_text(
@@ -206,14 +206,9 @@ def test_committed_torxapp_embeds_the_launcher_commands():
     assert b"-m Torx_Coder.torx_coder" in blob
 
 
-_STALE_BINARY_REASON = (
-    "TorxApp versionado foi compilado em c61266a, antes dos fixes de Run.c "
-    "(b8ff5c4, 56296ef), e perde o código de saída do processo filho. "
-    "Reconstrua com `gcc -O2 -o TorxApp Run.c` e remova este marcador."
-)
-
-
-@pytest.mark.xfail(strict=False, reason=_STALE_BINARY_REASON)
+# O binário versionado precisa ser reconstruído a cada mudança em Run.c:
+# `gcc -O2 -o TorxApp Run.c`. Os testes abaixo comparam o binário commitado com
+# o comportamento do fonte, então uma recompilação esquecida quebra o CI.
 def test_committed_torxapp_propagates_child_exit_code(tmp_path):
     bindir, _ = _fake_python(tmp_path, exit_code=7)
     result = _run_launcher(TORXAPP_BIN, ["1"], bindir)
@@ -221,13 +216,54 @@ def test_committed_torxapp_propagates_child_exit_code(tmp_path):
     assert result.returncode == 7
 
 
-@pytest.mark.xfail(strict=False, reason=_STALE_BINARY_REASON)
 def test_committed_torxapp_reports_missing_python(tmp_path):
     empty = tmp_path / "empty-path"
     empty.mkdir()
     result = _run_launcher(TORXAPP_BIN, ["1"], empty, system_path=False)
 
     assert result.returncode == 127
+
+
+def test_committed_torxapp_matches_the_source_build(launcher, tmp_path):
+    """O binário versionado não pode ficar atrás do fonte em Run.c."""
+    cases = [
+        (["1"], 0),
+        (["2"], 0),
+        (["3"], 1),
+    ]
+
+    for args, expected in cases:
+        bindir, _ = _fake_python(tmp_path / f"committed-{args[0]}")
+        committed = _run_launcher(TORXAPP_BIN, args, bindir)
+
+        bindir, _ = _fake_python(tmp_path / f"source-{args[0]}")
+        rebuilt = _run_launcher(launcher, args, bindir)
+
+        assert committed.returncode == expected
+        assert committed.returncode == rebuilt.returncode
+        assert committed.stdout == rebuilt.stdout
+
+    bindir, _ = _fake_python(tmp_path / "committed-exit", exit_code=7)
+    committed = _run_launcher(TORXAPP_BIN, ["2"], bindir)
+
+    bindir, _ = _fake_python(tmp_path / "source-exit", exit_code=7)
+    rebuilt = _run_launcher(launcher, ["2"], bindir)
+
+    assert committed.returncode == 7
+    assert committed.returncode == rebuilt.returncode
+
+    bindir, log_committed = _fake_python(tmp_path / "committed-menu")
+    committed = _run_launcher(TORXAPP_BIN, [], bindir, stdin="2\n")
+
+    bindir, log_rebuilt = _fake_python(tmp_path / "source-menu")
+    rebuilt = _run_launcher(launcher, [], bindir, stdin="2\n")
+
+    assert committed.returncode == rebuilt.returncode == 0
+    assert committed.stdout == rebuilt.stdout
+    assert "Diga o que quer fazer" in committed.stdout
+    assert log_committed.read_text(encoding="utf-8") == log_rebuilt.read_text(
+        encoding="utf-8"
+    )
 
 
 def test_launcher_targets_exist_in_the_repository():
