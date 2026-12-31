@@ -71,7 +71,10 @@ inicialização ele verifica a conexão com `GET /api/tags` e avisa caso o model
 
 Atalhos: `Ctrl+C` sai, `Ctrl+L` limpa a tela e `Ctrl+R` reseta a conversa.
 
-Falhas temporárias do modelo (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou stream interrompido) não encerram a resposta: a requisição é repetida até `CHAT_MAX_RETRIES` vezes, com espera crescente (`CHAT_RETRY_BACKOFF`), e a mensagem do usuário continua no histórico. Erros definitivos, como `404` de modelo inexistente, são exibidos na hora.
+Falhas temporárias do modelo (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou stream
+interrompido) não encerram a resposta: a requisição é repetida até `CHAT_MAX_RETRIES` vezes, com
+espera crescente (`CHAT_RETRY_BACKOFF`), e a mensagem do usuário continua no histórico. Erros
+definitivos, como `404` de modelo inexistente, são exibidos na hora.
 
 ### Torx-Code — `Torx_Coder/torx_coder.py`
 
@@ -234,7 +237,9 @@ CHAT_RETRY_BACKOFF=1.0
 O arquivo `.env.example` versionado no repositório lista todas as variáveis com os valores padrão; copie-o
 (`cp .env.example .env`) e ajuste o que precisar.
 
-Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e usa o padrão da tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat) continuam exigindo um valor.
+Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e
+usa o padrão da tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e
+`AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat) continuam exigindo um valor.
 
 | Variável | Usada por | Padrão | Observações |
 | --- | --- | --- | --- |
