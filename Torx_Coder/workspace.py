@@ -439,13 +439,35 @@ class Workspace:
 
         metadata = target.stat()
 
+        lines = [
+            f"Arquivo: {target.name}",
+            f"Caminho: {target.relative_to(self.root).as_posix()}",
+            f"Extensão: {target.suffix or 'Sem extensão'}",
+            f"Tamanho: {metadata.st_size} bytes",
+            f"Modificado: {self._format_timestamp(metadata.st_mtime)}",
+        ]
+
+        lines.append(self._describe_change_time(metadata))
+
+        return "\n".join(lines)
+
+    @classmethod
+    def _describe_change_time(cls, metadata):
+        """Descreve a data de criação ou, sem ela, a da última mudança.
+
+        No POSIX `st_ctime` é o instante da última alteração de metadados
+        (permissões, dono, link), não a criação do arquivo: reportá-lo como
+        "Criado" devolveria uma data errada depois de um `chmod`.
+        """
+
+        created = getattr(metadata, "st_birthtime", None)
+
+        if created is not None:
+            return f"Criado: {cls._format_timestamp(created)}"
+
         return (
-            f"Arquivo: {target.name}\n"
-            f"Caminho: {target.relative_to(self.root).as_posix()}\n"
-            f"Extensão: {target.suffix or 'Sem extensão'}\n"
-            f"Tamanho: {metadata.st_size} bytes\n"
-            f"Modificado: {self._format_timestamp(metadata.st_mtime)}\n"
-            f"Criado: {self._format_timestamp(metadata.st_ctime)}"
+            "Metadados alterados: "
+            f"{cls._format_timestamp(metadata.st_ctime)}"
         )
 
     @staticmethod

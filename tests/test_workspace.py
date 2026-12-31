@@ -404,3 +404,25 @@ def test_list_files_emits_paths_that_can_be_read_back(ws):
     assert "sub/b.py" in files
     assert all("\\" not in name for name in files)
     assert ws.read(files[files.index("sub/b.py")]) == "x = 1\n"
+
+
+def test_get_file_info_does_not_report_the_metadata_change_time_as_creation(ws):
+    ws.write("app.py", "x = 1\n")
+    target = ws.root / "app.py"
+    os.chmod(target, 0o600)
+
+    info = ws.get_file_info("app.py")
+    metadata = target.stat()
+
+    if hasattr(metadata, "st_birthtime"):
+        # macOS/Windows fornecem a data real de criação.
+        assert "Criado: " in info
+        assert "Metadados alterados: " not in info
+    else:
+        # No POSIX st_ctime é a última mudança de metadados, não a criação.
+        assert "Criado: " not in info
+        assert "Metadados alterados: " in info
+
+    assert (
+        f"Modificado: {ws._format_timestamp(metadata.st_mtime)}" in info
+    )
