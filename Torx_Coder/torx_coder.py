@@ -3,18 +3,20 @@ import asyncio
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import ClassVar
 
 from dotenv import load_dotenv
 from rich.text import Text
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Footer, Header, Input, RichLog, Static
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.widgets import Footer, Header, Input, Markdown, Static
 
 from .core import AgentCore, AgentEvent, sanitize_text
 from .tools import Tools
 from .workspace import Workspace
+
 
 # ============================================================
 # CONFIGURATION
@@ -66,17 +68,11 @@ class TorxApp(App):
     SUB_TITLE = "Autonomous Coding Agent"
 
     CSS = """
-    /* ========================================
-       SCREEN & BASE
-       ======================================== */
     Screen {
         background: #0b0f19;
         color: #e2e8f0;
     }
 
-    /* ========================================
-       HEADER
-       ======================================== */
     Header {
         background: #111827;
         color: #4ade80;
@@ -87,9 +83,6 @@ class TorxApp(App):
         color: #4ade80;
     }
 
-    /* ========================================
-       FOOTER
-       ======================================== */
     Footer {
         background: #111827;
         border-top: solid #263449;
@@ -99,17 +92,11 @@ class TorxApp(App):
         color: #f1f5f9;
     }
 
-    /* ========================================
-       MAIN CONTAINER
-       ======================================== */
     #main-container {
         height: 1fr;
         background: #0b0f19;
     }
 
-    /* ========================================
-       SIDEBAR
-       ======================================== */
     #sidebar {
         width: 36;
         background: #111827;
@@ -139,7 +126,6 @@ class TorxApp(App):
         margin-top: 2;
     }
 
-    /* Section titles */
     .section-title {
         color: #60a5fa;
         text-style: bold;
@@ -147,13 +133,11 @@ class TorxApp(App):
         margin-bottom: 1;
     }
 
-    /* Info lines */
     .info {
         color: #94a3b8;
         margin-bottom: 1;
     }
 
-    /* File list */
     #file-list {
         color: #cbd5e1;
         height: 1fr;
@@ -175,13 +159,11 @@ class TorxApp(App):
         color: #0b0f19;
     }
 
-    /* ========================================
-       CHAT PANEL
-       ======================================== */
     #chat-panel {
         width: 1fr;
+        min-width: 0;
         background: #0b0f19;
-        padding: 2 3;
+        padding: 1 2;
     }
 
     #chat-title {
@@ -190,34 +172,35 @@ class TorxApp(App):
         margin-bottom: 1;
     }
 
-    /* ========================================
-       CHAT LOG
-       ======================================== */
     #chat-log {
         height: 1fr;
+        width: 1fr;
+        min-width: 0;
         background: #1a2232;
         border: solid #263449;
         padding: 1 2;
         overflow-y: auto;
     }
 
-    #chat-log RichLog .user-message {
-        color: #4ade80;
-        text-style: bold;
+    #chat-log Static {
+        height: auto;
+        margin-bottom: 1;
     }
 
-    #chat-log RichLog .assistant-message {
-        color: #cbd5e1;
+    #chat-log Markdown {
+        height: auto;
+        margin-bottom: 1;
+        padding: 0;
     }
 
-    #chat-log RichLog .system-message {
-        color: #94a3b8;
-        text-style: italic;
+    #chat-log .thinking-md {
+        color: #67e8f9;
     }
 
-    /* ========================================
-       STATUS BAR
-       ======================================== */
+    #chat-log .response-md {
+        color: #f8fafc;
+    }
+
     #status {
         height: 1;
         color: #4ade80;
@@ -225,25 +208,11 @@ class TorxApp(App):
         padding: 0 1;
     }
 
-    #status .--good {
-        color: #4ade80;
-    }
-
-    #status .--warning {
-        color: #f6e05e;
-    }
-
-    #status .--error {
-        color: #f87171;
-    }
-
-    /* ========================================
-       INPUT PROMPT
-       ======================================== */
     #prompt {
         border: solid #60a5fa;
         background: #111827;
         color: #f1f5f9;
+        width: 1fr;
     }
 
     #prompt:focus {
@@ -251,31 +220,23 @@ class TorxApp(App):
         background: #1a2232;
     }
 
-    #prompt:focus Input {
-        background: #1a2232;
-        color: #cbd5e1;
-    }
-
-    #prompt Input.-placeholder {
-        color: #94a3b8;
-    }
-
     #prompt:disabled {
         opacity: 0.5;
     }
 
-    /* ========================================
-       TRANSITIONS
-       ======================================== */
     Static,
     Input {
-        transition: background 150ms out_cubic, border 150ms out_cubic, color 150ms out_cubic;
+        transition:
+            background 150ms out_cubic,
+            border 150ms out_cubic,
+            color 150ms out_cubic;
     }
     """
 
     MAX_FILE_LIST_ENTRIES = 50
+    STREAM_FLUSH_INTERVAL = 0.05
 
-    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [  # type: ignore[assignment]
+    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
         ("ctrl+c", "quit", "Sair"),
         ("ctrl+l", "clear_chat", "Limpar"),
         ("ctrl+r", "refresh_files", "Atualizar arquivos"),
@@ -284,7 +245,19 @@ class TorxApp(App):
     def __init__(self):
         super().__init__()
 
-        self.provider = get_env("LLM_PROVIDER", "ollama").lower()
+        self._stream_buffer = ""
+        self._stream_started = False
+        self._stream_widget: Markdown | None = None
+        self._last_stream_flush = 0.0
+
+        self._thinking_buffer = ""
+        self._thinking_started = False
+        self._thinking_widget: Static | None = None
+        self._last_thinking_flush = 0.0
+
+        self.provider = get_env(
+            "LLM_PROVIDER", "ollama"
+        ).lower()
 
         if self.provider != "ollama":
             raise RuntimeError(
@@ -310,18 +283,27 @@ class TorxApp(App):
                 "OLLAMA_BASE_URL não foi definido no .env."
             )
 
-        self.max_iterations = get_int_env("MAX_ITERATIONS", 10)
-        self.temperature = get_float_env("TEMPERATURE", 0.2)
+        self.max_iterations = get_int_env(
+            "MAX_ITERATIONS", 10
+        )
+
+        self.temperature = get_float_env(
+            "TEMPERATURE", 0.2
+        )
 
         if self.max_iterations <= 0:
-            raise ValueError("MAX_ITERATIONS deve ser positivo.")
+            raise ValueError(
+                "MAX_ITERATIONS deve ser positivo."
+            )
 
         if not 0 <= self.temperature <= 2:
             raise ValueError(
                 "TEMPERATURE deve estar entre 0 e 2."
             )
 
-        self.system_prompt = get_env("AGENT_SYSTEM_PROMPT") or None
+        self.system_prompt = (
+            get_env("AGENT_SYSTEM_PROMPT") or None
+        )
 
         self.workspace = Workspace()
         self.tools = Tools(self.workspace)
@@ -395,13 +377,7 @@ class TorxApp(App):
                     id="chat-title"
                 )
 
-                yield RichLog(
-                    id="chat-log",
-                    wrap=True,
-                    markup=False,
-                    highlight=False,
-                    auto_scroll=True
-                )
+                yield VerticalScroll(id="chat-log")
 
                 yield Static(
                     "● READY",
@@ -448,37 +424,74 @@ class TorxApp(App):
         )
 
         self.refresh_file_list()
+
         self.query_one("#prompt", Input).focus()
 
     # ========================================================
-    # LOGGING
+    # LOGGING & MARKDOWN HELPERS
     # ========================================================
 
+    def _append_widget(self, widget, scroll: bool = True):
+        log = self.query_one("#chat-log", VerticalScroll)
+        log.mount(widget)
+        if scroll:
+            log.scroll_end(animate=False)
+
+    async def _replace_in_place_with_markdown(
+        self,
+        widget: Static | None,
+        raw_text: str,
+        classes: str,
+    ):
+        """Substitui o widget no MESMO lugar da árvore sem mover para o fim."""
+        if not self.is_running or widget is None or not widget.is_mounted:
+            return
+
+        cleaned = sanitize_text(raw_text).strip()
+        if not cleaned:
+            await widget.remove()
+            return
+
+        log = self.query_one("#chat-log", VerticalScroll)
+        md = Markdown(cleaned, classes=classes)
+        await log.mount(md, before=widget)
+        await widget.remove()
+        log.scroll_end(animate=False)
+
+    def _update_markdown_widget(self, widget: Markdown | None, raw_text: str):
+        if widget is None or not self.is_running or not widget.is_mounted:
+            return
+
+        cleaned = sanitize_text(raw_text)
+        result = widget.update(cleaned)
+        if asyncio.iscoroutine(result):
+            asyncio.create_task(result)
+
     def write_log(self, author, message, style="white"):
+        text = Text()
+        text.append(f"\n{sanitize_text(author)} > ", style="bold " + style)
+        text.append(sanitize_text(message), style=style)
+        self._append_widget(Static(text, markup=False))
 
-        log = self.query_one("#chat-log", RichLog)
-
-        log.write(
-            Text(
-                f"\n{sanitize_text(author)} > ",
-                style="bold " + style
-            )
-        )
-
-        log.write(
-            Text(
-                sanitize_text(message),
-                style=style
-            )
-        )
+    def write_markdown_response(self, message, classes="response-md"):
+        cleaned = sanitize_text(message)
+        md_widget = Markdown(cleaned, classes=classes)
+        self._append_widget(md_widget)
 
     def set_status(self, message, color="green"):
 
         status = self.query_one("#status", Static)
 
         status.update(
-            Text(f"● {message}", style=color)
+            Text(
+                f"● {message}",
+                style=color
+            )
         )
+
+    # ========================================================
+    # AGENT EVENTS
+    # ========================================================
 
     def on_agent_event(self, event: AgentEvent):
 
@@ -489,15 +502,113 @@ class TorxApp(App):
             self.log_agent_event(event)
             return
 
-        # Eventos do agente chegam de uma thread de trabalho. Executamos o log
-        # de forma síncrona no loop da interface para preservar a ordem em
-        # relação à resposta final.
         try:
-            self.call_from_thread(self.log_agent_event, event)
+            self.call_from_thread(
+                self.log_agent_event,
+                event
+            )
         except RuntimeError:
             pass
 
+    # ========================================================
+    # THINKING STREAM (AO VIVO NO TOPO -> MARKDOWN NO LUGAR)
+    # ========================================================
+
+    def handle_thinking_delta(self, content):
+        if not content:
+            return
+
+        log = self.query_one("#chat-log", VerticalScroll)
+
+        if not self._thinking_started:
+            self._thinking_started = True
+            self._thinking_buffer = ""
+            self._last_thinking_flush = 0.0
+
+            header = Text()
+            header.append("\n🧠 TORX THINKING\n", style="bold cyan")
+            header.append("────────────────────────────", style="dim cyan")
+            log.mount(Static(header, markup=False))
+
+            self._thinking_widget = Static("", markup=False)
+            log.mount(self._thinking_widget)
+
+        self._thinking_buffer += content
+        now = time.monotonic()
+
+        if (
+            self._thinking_widget is not None
+            and (now - self._last_thinking_flush) >= self.STREAM_FLUSH_INTERVAL
+        ):
+            self._last_thinking_flush = now
+            self._thinking_widget.update(
+                Text(sanitize_text(self._thinking_buffer), style="dim cyan")
+            )
+            log.scroll_end(animate=False)
+
+        self.set_status("TORX IS THINKING...", "yellow")
+
+    # ========================================================
+    # ASSISTANT STREAM (MARKDOWN COM BATCHING)
+    # ========================================================
+
+    def handle_assistant_delta(self, content):
+        if not content:
+            return
+
+        log = self.query_one("#chat-log", VerticalScroll)
+
+        if not self._stream_started:
+            self._stream_started = True
+            self._stream_buffer = ""
+            self._last_stream_flush = 0.0
+
+            if self._thinking_started:
+                thinking_widget = self._thinking_widget
+                thinking_text = self._thinking_buffer
+                self._thinking_started = False
+                self._thinking_widget = None
+                self._thinking_buffer = ""
+                self._last_thinking_flush = 0.0
+                self.call_later(
+                    self._replace_in_place_with_markdown,
+                    thinking_widget,
+                    thinking_text,
+                    "thinking-md",
+                )
+
+            prefix = Text()
+            if self._thinking_started:
+                prefix.append("\n────────────────────────────\n", style="dim")
+            prefix.append("\nTORX > ", style="bold white")
+            log.mount(Static(prefix, markup=False))
+
+            self._stream_widget = Markdown("", classes="response-md")
+            log.mount(self._stream_widget)
+
+        self._stream_buffer += content
+        now = time.monotonic()
+
+        if (now - self._last_stream_flush) >= self.STREAM_FLUSH_INTERVAL:
+            self._last_stream_flush = now
+            self._update_markdown_widget(self._stream_widget, self._stream_buffer)
+            log.scroll_end(animate=False)
+
+        self.set_status("TORX IS RESPONDING...", "cyan")
+
+    # ========================================================
+    # AGENT EVENT HANDLER
+    # ========================================================
+
     def log_agent_event(self, event: AgentEvent):
+
+        if event.kind == "thinking_delta":
+            self.handle_thinking_delta(event.message)
+            return
+
+        if event.kind == "assistant_delta":
+            self.handle_assistant_delta(event.message)
+            return
 
         styles = {
             "thinking": ("TORX", "dim cyan"),
@@ -510,22 +621,52 @@ class TorxApp(App):
             "final": ("TORX", "bold green"),
         }
 
-        author, style = styles.get(event.kind, ("TORX", "white"))
+        author, style = styles.get(
+            event.kind,
+            ("TORX", "white")
+        )
 
-        self.write_log(author, event.message, style)
+        self.write_log(
+            author,
+            event.message,
+            style
+        )
 
         if event.kind == "thinking":
-            self.set_status("TORX IS THINKING...", "yellow")
+            self.set_status(
+                "TORX IS THINKING...",
+                "yellow"
+            )
+
         elif event.kind == "tool_start":
-            self.set_status("TORX IS WORKING...", "cyan")
+            self.set_status(
+                "TORX IS WORKING...",
+                "cyan"
+            )
+
         elif event.kind in ("tool_end", "tool_error"):
-            self.set_status("TORX IS THINKING...", "yellow")
+            self.set_status(
+                "TORX IS THINKING...",
+                "yellow"
+            )
+
         elif event.kind == "final":
-            self.set_status("TASK COMPLETED", "green")
+            self.set_status(
+                "TASK COMPLETED",
+                "green"
+            )
+
         elif event.kind == "warning":
-            self.set_status("WARNING", "yellow")
+            self.set_status(
+                "WARNING",
+                "yellow"
+            )
+
         elif event.kind == "error":
-            self.set_status("ERROR", "red")
+            self.set_status(
+                "ERROR",
+                "red"
+            )
 
     # ========================================================
     # FILE EXPLORER
@@ -535,6 +676,7 @@ class TorxApp(App):
 
         try:
             files = self.workspace.list_files()
+
         except OSError as error:
             return f"Erro ao listar arquivos: {error}"
 
@@ -542,17 +684,27 @@ class TorxApp(App):
             return "Nenhum arquivo encontrado."
 
         limit = self.MAX_FILE_LIST_ENTRIES
-        visible = [f"📄 {name}" for name in files[:limit]]
+
+        visible = [
+            f"📄 {name}"
+            for name in files[:limit]
+        ]
+
         remaining = len(files) - len(visible)
 
         if remaining > 0:
-            visible.append(f"... e {remaining} outros arquivos")
+            visible.append(
+                f"... e {remaining} outros arquivos"
+            )
 
         return "\n".join(visible)
 
     def refresh_file_list(self):
 
-        self.query_one("#file-list", Static).update(
+        self.query_one(
+            "#file-list",
+            Static
+        ).update(
             self.format_file_list()
         )
 
@@ -571,21 +723,13 @@ class TorxApp(App):
 
         command = prompt.lower()
 
-        # EXIT
-
         if command in ("/exit", "/quit", "exit"):
-
             self.exit()
             return
 
-        # CLEAR
-
         if command == "/clear":
-
-            self.action_clear_chat()
+            await self.action_clear_chat()
             return
-
-        # HELP
 
         if command == "/help":
 
@@ -603,8 +747,6 @@ class TorxApp(App):
 
             return
 
-        # FILES
-
         if command == "/files":
 
             self.refresh_file_list()
@@ -617,10 +759,7 @@ class TorxApp(App):
 
             return
 
-        # REFRESH
-
         if command == "/refresh":
-
             self.refresh_file_list()
             return
 
@@ -642,27 +781,52 @@ class TorxApp(App):
 
         self.busy = True
 
+        self._stream_buffer = ""
+        self._stream_started = False
+        self._stream_widget = None
+        self._last_stream_flush = 0.0
+
+        self._thinking_buffer = ""
+        self._thinking_started = False
+        self._thinking_widget = None
+        self._last_thinking_flush = 0.0
+
         self.set_status(
             "TORX IS THINKING...",
             "yellow"
         )
 
-        self.query_one("#prompt", Input).disabled = True
+        input_widget = self.query_one(
+            "#prompt",
+            Input
+        )
+
+        input_widget.disabled = True
 
         try:
 
-            # Executa o agente fora da thread da interface.
             response = await asyncio.to_thread(
                 self.agent.chat,
                 prompt
             )
 
-            if isinstance(response, str) and response.strip():
-                self.write_log(
-                    "TORX",
-                    response,
-                    "bold white"
+            if self._thinking_started:
+                await self._replace_in_place_with_markdown(
+                    self._thinking_widget,
+                    self._thinking_buffer,
+                    "thinking-md",
                 )
+                self._thinking_started = False
+                self._thinking_widget = None
+                self._thinking_buffer = ""
+
+            if self._stream_started:
+                self._update_markdown_widget(
+                    self._stream_widget,
+                    self._stream_buffer,
+                )
+            elif isinstance(response, str) and response.strip():
+                self.write_markdown_response(response)
 
             self.refresh_file_list()
 
@@ -671,7 +835,8 @@ class TorxApp(App):
                 "green"
             )
 
-        except Exception as error:  # noqa: BLE001 - handler de UI: exibe erro inesperado ao usuário
+        except Exception as error:
+
             self.write_log(
                 "ERROR",
                 str(error),
@@ -687,7 +852,18 @@ class TorxApp(App):
 
             self.busy = False
 
+            self._stream_buffer = ""
+            self._stream_started = False
+            self._stream_widget = None
+            self._last_stream_flush = 0.0
+
+            self._thinking_buffer = ""
+            self._thinking_started = False
+            self._thinking_widget = None
+            self._last_thinking_flush = 0.0
+
             if self.is_running:
+
                 input_widget = self.query_one(
                     "#prompt",
                     Input
@@ -700,19 +876,34 @@ class TorxApp(App):
     # ACTIONS
     # ========================================================
 
-    def action_clear_chat(self):
+    async def action_clear_chat(self):
 
         if self.busy:
+
             self.write_log(
                 "SYSTEM",
                 "Aguarde a tarefa atual terminar antes de limpar a conversa.",
                 "yellow"
             )
+
             return
 
         self.agent.reset()
 
-        self.query_one("#chat-log", RichLog).clear()
+        await self.query_one(
+            "#chat-log",
+            VerticalScroll
+        ).remove_children()
+
+        self._stream_buffer = ""
+        self._stream_started = False
+        self._stream_widget = None
+        self._last_stream_flush = 0.0
+
+        self._thinking_buffer = ""
+        self._thinking_started = False
+        self._thinking_widget = None
+        self._last_thinking_flush = 0.0
 
         self.write_log(
             "SYSTEM",
@@ -731,7 +922,6 @@ class TorxApp(App):
             "Workspace atualizado.",
             "green"
         )
-    
 
 
 # ============================================================
@@ -739,13 +929,17 @@ class TorxApp(App):
 # ============================================================
 
 def main():
+
     try:
         app = TorxApp()
+
     except (RuntimeError, ValueError) as error:
+
         print(
             f"[TORX] Erro de configuração: {error}",
             file=sys.stderr
         )
+
         raise SystemExit(1) from error
 
     app.run()
