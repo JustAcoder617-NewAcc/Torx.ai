@@ -99,3 +99,49 @@
   with an HTTP error instead of degrading gracefully. The chat has no tool messages, so
   simple turn removal is enough — no compaction stage is needed.
 - The system prompt is counted in the budget because it is re-sent on every request.
+
+## 2026-12-31 (run 3) — Retentativas e proteção contra loops
+
+### D10. Repetir apenas falhas temporárias, com espera exponencial
+
+- Decision: `AgentCore.request_model()` repete a requisição até `AGENT_MAX_RETRIES` vezes
+  (padrão 2, ou seja, 3 tentativas) esperando `AGENT_RETRY_BACKOFF * 2^(n-1)` segundos.
+  São repetidos: `requests.ConnectionError`, `requests.Timeout`, HTTP 408/429/500/502/503/504
+  e corpo que não é JSON (truncado ou página de erro de um proxy).
+- Rationale: o Ollama é local e falha de formas transitórias (modelo carregando na
+  memória, servidor reiniciando, requisição recusada enquanto sobe). Antes, o primeiro erro
+  propagava e destruía uma tarefa que já tinha várias ferramentas executadas com sucesso.
+- O que NÃO é repetido: qualquer outro 4xx (por exemplo `404` de modelo inexistente) e
+  payload JSON válido com `error` do servidor. Repetir esses casos só aumenta a espera do
+  usuário sem chance real de sucesso.
+- Alternativa rejeitada: repetir também erros 4xx. Isso transformaria erro de configuração
+  (modelo errado) em três timeouts silenciosos antes da mensagem clara.
+- O contador `model_request_retries` fica no agente para diagnóstico e testes.
+
+### D11. Limitar chamadas de ferramenta idênticas em vez de só confiar no limite de iterações
+
+- Decision: assinatura `(tool_name, argumentos JSON com chaves ordenadas)`; a mesma
+  assinatura consecutiva é executada no máximo `MAX_IDENTICAL_TOOL_CALLS - 1 = 2` vezes. Na
+  terceira, e nas seguintes, o agente devolve ao modelo um `Erro: chamada idêntica ...` em
+  vez de executar; após `MAX_LOOP_CORRECTIONS = 2` correções ignoradas, a tarefa termina
+  com a mensagem "Loop de ferramentas detectado".
+- Rationale: modelos pequenos como qwen2.5-coder:3b repetem a mesma chamada até gastar
+  todas as iterações, e o usuário recebe apenas "Limite de iterações atingido" sem saber
+  por quê. A correção explícita dá uma chance real de o modelo mudar de estratégia, e o
+  encerramento deixa claro o motivo.
+- A ordem dos argumentos é normalizada (`sort_keys=True`) para não executar de novo a mesma
+  chamada só porque o modelo serializou as chaves em outra ordem.
+- O caminho de encerramento sempre registra uma resposta de ferramenta para o último
+  `tool_call` do assistente; sem isso o histórico ficaria inválido para a próxima requisição.
+- Alternativas rejeitadas: (a) contar chamadas iguais em toda a execução em vez de
+  consecutivas — um agente que relê o mesmo arquivo após um erro legítimo seria punido;
+  (b) abortar na terceira chamada sem avisar o modelo — perde a chance de recuperação.
+
+### D12. Piso de cobertura e versões fixas no CI
+
+- Decision: `--cov-fail-under=85` na workflow de Coverage e versões fixas de `ruff`
+  (0.17.8) e `mypy` (2.5.0).
+- Rationale: a suíte está estável em 91%, então o piso impede regressão silenciosa sem
+  exigir cobertura de código de UI. As versões fixas evitam que uma nova release de lint
+  quebre o CI sem nenhuma alteração de código no repositório.
+- Nenhum limite existente foi reduzido e nenhuma regra foi afrouxada.
