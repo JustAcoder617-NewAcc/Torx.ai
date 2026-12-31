@@ -86,11 +86,13 @@ Priority legend: P0 (critical) → P3 (nice to have).
   `Torx_Coder/workspace.py` and `torx_coder.py` is ~755 lines.
 - (done) `ruff==0.17.8` e `mypy==2.5.0` fixados nos workflows de CI.
 - (done) A workflow `Coverage` agora falha abaixo de 85% (`--cov-fail-under=85`).
-- Alinhar o orçamento de contexto do agente com o `num_ctx` do Ollama. O padrão de
-  `AGENT_MAX_CONTEXT_CHARS` (60000 caracteres, ~15k tokens) é maior que o `num_ctx`
-  configurado nos Modelfiles (2048 e 4096), então o Ollama trunca o prompt em silêncio
-  antes do orçamento do agente agir. Adicionar um `AGENT_NUM_CTX` enviado em `options` e
-  derivar o orçamento dele.
+- (done) Alinhar o orçamento de contexto do agente com o `num_ctx` do Ollama:
+  `AGENT_NUM_CTX` (padrão 4096) agora vai em `options` de toda requisição e o orçamento
+  padrão é derivado dele (`num_ctx × 3 caracteres/token × 75%` = 9216).
+- Enviar `num_ctx` também no cliente de streaming do Torx-Chat (`torx_chat.py`), que hoje
+  não informa janela nenhuma.
+- Adicionar `AGENT_MAX_TOKENS` (`num_predict`) ao agente: sem limite, uma geração
+  descontrolada pode consumir toda a janela antes de o histórico ser compactado.
 
 ## P3
 

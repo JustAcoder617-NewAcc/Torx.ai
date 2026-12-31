@@ -249,3 +249,34 @@
   primitive for line-oriented interactive input and removes the finding without a
   `nosemgrep` comment. `tests/test_integration.py` compares the committed binary with a
   clean build of `Run.c`, so the rebuild was mandatory.
+
+### D24. Send `num_ctx` explicitly and derive the context budget from it
+
+- Decision: `AgentCore` sends `num_ctx` in `options` on every `/api/chat` request
+  (`AGENT_NUM_CTX`, default 4096) and derives the default
+  `AGENT_MAX_CONTEXT_CHARS` from it (`num_ctx × 3 × 0.75` = 9216).
+- Rationale: without `num_ctx` the server picks the model default (up to 32768) or
+  truncates the prompt on its own; either way the agent's 60000-character budget was
+  never real, and long tasks lost their instructions silently. A default of 4096 keeps
+  the KV cache small on the 8 GB machines this project targets; users with more memory
+  raise `AGENT_NUM_CTX` and the budget follows. An explicit
+  `AGENT_MAX_CONTEXT_CHARS` still wins, so nothing that worked before is blocked.
+
+### D25. Import the package by name in tests instead of adding `Torx_Coder/` to `sys.path`
+
+- Decision: `tests/conftest.py` only puts the repository root on `sys.path`; tests use
+  `Torx_Coder.core`, `Torx_Coder.workspace`, and so on.
+- Rationale: mutation testing copies the sources into `mutants/` and runs the tests
+  there. With `Torx_Coder/` itself on `sys.path`, `import core` resolved to the
+  unmutated copy (or failed), so every mutant either survived or aborted the run. The
+  package-qualified imports make the mutated tree the one that is actually imported.
+
+### D26. Answer a failed `edit_file` with the closest matching lines
+
+- Decision: when `old_string` is not found, the error message includes the closest
+  matching lines and their line number, computed with
+  `difflib.SequenceMatcher.find_longest_match` and bounded to a 200k-character scan, a
+  4k-character pattern and a 400-character snippet.
+- Rationale: a mis-copied `old_string` is the most common tool failure of the agent, and
+  a bare "not found" leaves the model retrying the same text. The hint turns the failure
+  into a correction. The bounds keep a large file from making an error path expensive.

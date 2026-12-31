@@ -3,7 +3,8 @@ import os
 import stat
 
 import pytest
-from workspace import Workspace
+
+from Torx_Coder.workspace import Workspace
 
 
 @pytest.fixture
@@ -90,6 +91,42 @@ def test_edit_missing_snippet(ws):
     ws.write("app.py", "x = 1\n")
     with pytest.raises(ValueError, match="Trecho não encontrado"):
         ws.edit("app.py", "inexistente", "y = 2")
+
+
+def test_edit_missing_snippet_suggests_the_closest_lines(ws):
+    ws.write(
+        "app.py",
+        "linha 1\n\ndef calcular_total(valor, taxa):\n    return valor + taxa\n",
+    )
+
+    with pytest.raises(ValueError) as error:
+        ws.edit("app.py", "def calcular_totl(valor, taxa):", "def novo():")
+
+    message = str(error.value)
+    assert "Trecho não encontrado" in message
+    assert "Trecho mais próximo no arquivo (linha 3)" in message
+    assert "def calcular_total(valor, taxa):" in message
+
+
+def test_edit_missing_snippet_without_similar_content_has_no_hint(ws):
+    ws.write("app.py", "x = 1\n")
+
+    with pytest.raises(ValueError) as error:
+        ws.edit("app.py", "zzz_nada_parecido", "y = 2")
+
+    message = str(error.value)
+    assert "Trecho não encontrado" in message
+    assert "Trecho mais próximo" not in message
+
+
+def test_edit_hint_is_skipped_for_very_large_files(ws, monkeypatch):
+    ws.write("app.py", "def calcular_total(valor, taxa):\n    return valor + taxa\n")
+    monkeypatch.setattr(ws, "MAX_EDIT_HINT_SCAN", 5)
+
+    with pytest.raises(ValueError) as error:
+        ws.edit("app.py", "def calcular_totl(valor, taxa):", "x = 1")
+
+    assert "Trecho mais próximo" not in str(error.value)
 
 
 def test_edit_missing_file(ws):

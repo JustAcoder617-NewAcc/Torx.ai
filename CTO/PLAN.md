@@ -98,6 +98,36 @@ disabled, no test removed and no threshold lowered.
    menu with `fgets` plus newline trimming instead of a bounded `scanf`. `TorxApp` was
    rebuilt so the committed binary still matches its source.
 
+## Run 5 (2026-12-31) — P0 focus, this run
+
+The brief listed every gate as failing. The live CI state was narrower: the only
+failing workflow on `main` was **Semgrep Security Analysis** (run 53024510297), and
+merging `main` into `ai-cto` brought in two defects that would have failed the next
+run. Every gate was reproduced locally before any change; none was disabled and no
+threshold was lowered.
+
+1. Semgrep: the gitleaks action was still referenced by tag. Pinned to
+   `gitleaks/gitleaks-action@e0c47f4f…` (`v3.0.0`) like every other `uses:`.
+2. Mutation Testing: the tests reached the sources through a `sys.path` entry pointing
+   at `Torx_Coder/` itself, so inside mutmut's `mutants/` tree the modules were imported
+   flat (`core`, `workspace`) and `import Torx_Coder...` failed. The tests now import
+   the package by name, which is what mutmut needs. `mutants/` and `.mutmut-cache` were
+   ignored.
+3. Vulture: unused `exc_info` parameter in `tests/test_ollama_contract.py`.
+4. Documentation: the `README.md` merged from `main` had lines over 120 columns and
+   fenced blocks without blank lines; both were fixed without changing wording.
+5. Torx-Code P1 — explicit model window: `AgentCore` sends `num_ctx`
+   (`AGENT_NUM_CTX`, default 4096) in every request and derives the default context
+   budget from it (9216 characters), closing backlog item "align the context budget
+   with the Ollama `num_ctx`". Before this, the agent sent no window, Ollama used the
+   model default or truncated silently, and the 60000-character budget was fiction.
+6. Torx-Code P1 — error recovery: a failed `edit_file` now returns the closest matching
+   lines with their line number, so the model can correct a mis-copied `old_string`
+   instead of repeating it. Bounded in scan size, pattern size and snippet length.
+7. Torx-Code P1 — bilingual nudge: the "you announced an action instead of calling the
+   tool" guard now also matches English promises, since the model replies in the user's
+   language.
+
 ## Next planned work
 
 1. Keep the pinned action SHAs current: dependabot now proposes updates with a 7-day
@@ -105,14 +135,15 @@ disabled, no test removed and no threshold lowered.
 2. Raise coverage for the remaining UI/CLI paths of `Torx_Chat/torx_chat.py` (~60%).
 3. Split the large `TorxApp` class (`Torx_Coder/torx_coder.py`) into UI, file-explorer
    and session modules; the file is ~755 lines and mixes three responsibilities.
-4. Align the agent context budget with the Ollama `num_ctx` of the model: the default
-   budget (~15k tokens) is larger than the `num_ctx` in `Torx_Configs/*`, so Ollama
-   silently truncates the prompt before the agent's own budget kicks in.
+4. (done in run 5) Align the agent context budget with the Ollama `num_ctx`: the agent
+   now sends `AGENT_NUM_CTX` and derives the budget from it.
 5. Re-validate the agent loop against a real local Ollama model (manual smoke test).
 6. Consider retries for the Torx-Chat streaming request, which today fails on the first
-   transient error.
-7. Widen the mutation-testing selection beyond `tests/test_agent_core.py` once the run
-   fits comfortably inside the job budget.
+   transient error, and send it the same `num_ctx` the agent now sends.
+7. Add an `AGENT_MAX_TOKENS` (`num_predict`) for the agent so a runaway generation
+   cannot consume the whole window.
+8. Widen the mutation-testing selection beyond `tests/test_agent_core.py` once the run
+   fits comfortably inside the job budget, and only then gate on the mutation score.
 
 ## Constraints
 

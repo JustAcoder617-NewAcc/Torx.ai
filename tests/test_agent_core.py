@@ -3,10 +3,11 @@ import json
 import os
 from unittest.mock import patch
 
-import core
 import pytest
 import requests
-from core import AgentCore
+
+from Torx_Coder import core
+from Torx_Coder.core import AgentCore
 
 
 def make_agent(tools=None, **kwargs):
@@ -551,8 +552,8 @@ def test_chat_runs_real_file_tools_end_to_end(mock_post, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("AGENT_MODEL", raising=False)
 
-    from tools import Tools
-    from workspace import Workspace
+    from Torx_Coder.tools import Tools
+    from Torx_Coder.workspace import Workspace
 
     tools = Tools(Workspace(tmp_path))
     agent = AgentCore(
@@ -610,8 +611,8 @@ def test_chat_recovers_when_tool_reports_error(mock_post, tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("AGENT_MODEL", raising=False)
 
-    from tools import Tools
-    from workspace import Workspace
+    from Torx_Coder.tools import Tools
+    from Torx_Coder.workspace import Workspace
 
     agent = AgentCore(
         model="qwen2.5",
@@ -688,6 +689,14 @@ def test_explanation_that_mentions_a_python_file_is_not_an_action_promise():
     assert AgentCore._looks_like_unexecuted_action("Vou criar o arquivo.")
 
 
+def test_action_promise_is_detected_in_english_too():
+    assert AgentCore._looks_like_unexecuted_action("I will create the file now.")
+    assert AgentCore._looks_like_unexecuted_action("Let me update app.py.")
+    assert not AgentCore._looks_like_unexecuted_action(
+        "The file app.py defines a function that adds two numbers."
+    )
+
+
 @patch.object(requests, "post")
 def test_explanation_is_not_nudged_into_calling_a_tool(mock_post):
     mock_post.return_value = mock_response(
@@ -759,6 +768,66 @@ def test_context_budget_defaults_and_env_override(monkeypatch):
     monkeypatch.setenv("AGENT_MAX_CONTEXT_CHARS", "abc")
     with pytest.raises(ValueError, match="AGENT_MAX_CONTEXT_CHARS"):
         make_agent()
+
+
+# ---------------------------------------------------------------------------
+# Janela de contexto (AGENT_NUM_CTX)
+# ---------------------------------------------------------------------------
+
+def test_num_ctx_defaults_to_the_shipped_model_window(monkeypatch):
+    monkeypatch.delenv("AGENT_NUM_CTX", raising=False)
+
+    agent = make_agent()
+
+    assert agent.num_ctx == AgentCore.NUM_CTX
+    # O orçamento de histórico não pode passar do que a janela comporta: o
+    # Ollama truncaria o prompt por conta própria.
+    assert agent.max_context_chars == int(
+        AgentCore.NUM_CTX * AgentCore.CHARS_PER_TOKEN * AgentCore.CONTEXT_BUDGET_RATIO
+    )
+
+
+def test_num_ctx_env_scales_the_default_context_budget(monkeypatch):
+    monkeypatch.delenv("AGENT_MAX_CONTEXT_CHARS", raising=False)
+    monkeypatch.setenv("AGENT_NUM_CTX", "16384")
+
+    agent = make_agent()
+
+    assert agent.num_ctx == 16384
+    assert agent.max_context_chars > AgentCore.MAX_CONTEXT_CHARS
+
+
+def test_explicit_context_budget_wins_over_num_ctx(monkeypatch):
+    monkeypatch.delenv("AGENT_MAX_CONTEXT_CHARS", raising=False)
+    monkeypatch.setenv("AGENT_NUM_CTX", "16384")
+
+    agent = make_agent(max_context_chars=2000)
+
+    assert agent.max_context_chars == 2000
+
+
+def test_num_ctx_rejects_invalid_values(monkeypatch):
+    monkeypatch.setenv("AGENT_NUM_CTX", "zero")
+    with pytest.raises(ValueError, match="AGENT_NUM_CTX"):
+        make_agent()
+
+    monkeypatch.delenv("AGENT_NUM_CTX", raising=False)
+
+    with pytest.raises(ValueError, match="positivo"):
+        make_agent(num_ctx=0)
+
+    with pytest.raises(TypeError):
+        make_agent(num_ctx="4096")
+
+
+@patch.object(requests, "post")
+def test_num_ctx_is_sent_to_the_model(mock_post):
+    mock_post.return_value = _ok_response()
+
+    make_agent().chat("oi")
+
+    payload = mock_post.call_args.kwargs["json"]
+    assert payload["options"]["num_ctx"] == AgentCore.NUM_CTX
 
 
 def test_context_budget_rejects_invalid_explicit_values(monkeypatch):

@@ -6,9 +6,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "Torx_Coder"))
 
-from workspace import Workspace
+from Torx_Coder.workspace import Workspace
 
 
 @pytest.fixture

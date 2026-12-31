@@ -181,7 +181,15 @@ class AgentCore:
 
     MAX_TOOL_RESULT_CHARS = 12000
     MAX_PREVIEW_CHARS = 240
-    MAX_CONTEXT_CHARS = 60000
+    # Janela de contexto pedida ao Ollama em cada requisição. Sem num_ctx
+    # explícito o servidor usa o padrão do modelo (32768 em alguns modelos) e
+    # trunca o prompt por conta própria, sem o agente saber.
+    NUM_CTX = 4096
+    # Estimativa conservadora de caracteres por token usada para derivar o
+    # orçamento de histórico a partir de num_ctx.
+    CHARS_PER_TOKEN = 3
+    CONTEXT_BUDGET_RATIO = 0.75
+    MAX_CONTEXT_CHARS = int(NUM_CTX * CHARS_PER_TOKEN * CONTEXT_BUDGET_RATIO)
     KEEP_RECENT_TOOL_RESULTS = 3
     MAX_RETRIES = 2
     RETRY_BACKOFF_SECONDS = 1.0
@@ -260,7 +268,8 @@ COMUNICAÇÃO E LIMITES
 """
 
     # Promessas de ação que o modelo costuma escrever em vez de chamar a
-    # ferramenta correspondente.
+    # ferramenta correspondente. O modelo responde no idioma do usuário, então
+    # os gatilhos cobrem português e inglês.
     _ACTION_PROMISE_HINTS = (
         "vou criar",
         "vou escrever",
@@ -272,6 +281,26 @@ COMUNICAÇÃO E LIMITES
         "vou remover",
         "vou ler",
         "vou verificar",
+        "i will create",
+        "i will write",
+        "i will edit",
+        "i will update",
+        "i will modify",
+        "i will save",
+        "i will delete",
+        "i will remove",
+        "i will read",
+        "i will check",
+        "i'll create",
+        "i'll write",
+        "i'll edit",
+        "i'll update",
+        "let me create",
+        "let me write",
+        "let me edit",
+        "let me update",
+        "let me read",
+        "let me check",
     )
 
     _NUDGE_INSTRUCTION = (
@@ -291,7 +320,8 @@ COMUNICAÇÃO E LIMITES
         timeout=180,
         max_context_chars=None,
         max_retries=None,
-        retry_backoff=None
+        retry_backoff=None,
+        num_ctx=None
     ):
         _load_dotenv()
         env_model = os.getenv("AGENT_MODEL")
@@ -302,7 +332,10 @@ COMUNICAÇÃO E LIMITES
         self.temperature = temperature
         self.on_event = on_event
         self.timeout = timeout
-        self.max_context_chars = self._resolve_context_budget(max_context_chars)
+        self.num_ctx = self._resolve_num_ctx(num_ctx)
+        self.max_context_chars = self._resolve_context_budget(
+            max_context_chars, self.num_ctx
+        )
         self.max_retries = self._resolve_max_retries(max_retries)
         self.retry_backoff = self._resolve_retry_backoff(retry_backoff)
         self.compacted_tool_results = 0
@@ -780,12 +813,41 @@ COMUNICAÇÃO E LIMITES
         return any(hint in lowered for hint in cls._ACTION_PROMISE_HINTS)
 
     @classmethod
-    def _resolve_context_budget(cls, max_context_chars):
+    def _default_context_budget(cls, num_ctx):
+        return int(num_ctx * cls.CHARS_PER_TOKEN * cls.CONTEXT_BUDGET_RATIO)
+
+    @classmethod
+    def _resolve_num_ctx(cls, num_ctx):
+        if num_ctx is None:
+            raw = os.getenv("AGENT_NUM_CTX", "").strip()
+
+            if not raw:
+                return cls.NUM_CTX
+
+            try:
+                num_ctx = int(raw)
+            except ValueError as error:
+                raise ValueError(
+                    "AGENT_NUM_CTX deve ser um número inteiro válido."
+                ) from error
+
+        if isinstance(num_ctx, bool) or not isinstance(num_ctx, int):
+            raise TypeError("num_ctx precisa ser um inteiro.")
+
+        if num_ctx <= 0:
+            raise ValueError("num_ctx precisa ser positivo.")
+
+        return num_ctx
+
+    @classmethod
+    def _resolve_context_budget(cls, max_context_chars, num_ctx=None):
         if max_context_chars is None:
             raw = os.getenv("AGENT_MAX_CONTEXT_CHARS", "").strip()
 
             if not raw:
-                return cls.MAX_CONTEXT_CHARS
+                return cls._default_context_budget(
+                    cls.NUM_CTX if num_ctx is None else num_ctx
+                )
 
             try:
                 max_context_chars = int(raw)
@@ -935,7 +997,8 @@ COMUNICAÇÃO E LIMITES
                     "tools": self.tool_definitions,
                     "stream": True,
                     "options": {
-                        "temperature": self.temperature
+                        "temperature": self.temperature,
+                        "num_ctx": self.num_ctx,
                     }
                 },
                 timeout=self.timeout,

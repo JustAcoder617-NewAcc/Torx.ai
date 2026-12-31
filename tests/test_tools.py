@@ -1,6 +1,7 @@
 import pytest
-from core import AgentCore
-from tools import Tools
+
+from Torx_Coder.core import AgentCore
+from Torx_Coder.tools import Tools
 
 
 def test_execute_unknown_tool(ws):
