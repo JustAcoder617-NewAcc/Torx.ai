@@ -255,7 +255,9 @@ class Workspace:
 
                 relative = target.relative_to(self.root)
 
-                files.append(str(relative))
+                # Separador POSIX: os caminhos listados são reaproveitados
+                # como entrada das ferramentas, que recusam "\\" (Windows).
+                files.append(relative.as_posix())
 
                 if len(files) >= self.MAX_LIST_FILES:
                     return sorted(files)
@@ -439,7 +441,7 @@ class Workspace:
 
         return (
             f"Arquivo: {target.name}\n"
-            f"Caminho: {target.relative_to(self.root)}\n"
+            f"Caminho: {target.relative_to(self.root).as_posix()}\n"
             f"Extensão: {target.suffix or 'Sem extensão'}\n"
             f"Tamanho: {metadata.st_size} bytes\n"
             f"Modificado: {self._format_timestamp(metadata.st_mtime)}\n"
@@ -477,14 +479,13 @@ class Workspace:
             return "Os arquivos são idênticos."
 
         differences = difflib.unified_diff(
-            content1.splitlines(),
-            content2.splitlines(),
+            content1.splitlines(keepends=True),
+            content2.splitlines(keepends=True),
             fromfile=path1,
-            tofile=path2,
-            lineterm=""
+            tofile=path2
         )
 
-        return "\n".join(differences)
+        return "".join(differences).rstrip("\n")
 
     def count_lines(self, path):
 
