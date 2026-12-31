@@ -1,6 +1,6 @@
 # Torx.ai — CTO Backlog
 
-Last updated: 2026-12-31
+Last updated: 2026-12-31 (run 3)
 
 Priority legend: P0 (critical) → P3 (nice to have).
 
@@ -47,11 +47,16 @@ Priority legend: P0 (critical) → P3 (nice to have).
   end to end against a local clone.
 - (done) Integration test drives `AgentCore.chat` against a stubbed multi-step tool
   sequence with the real `Tools`/`Workspace` (see `tests/test_agent_core.py`).
-- Rebuild the committed `TorxApp` binary from the current `Run.c`. The committed
-  ELF predates the exit-code propagation fix and returns `0` when the child process
-  fails; `tests/test_integration.py` marks this drift with `xfail`. Build with
-  `gcc -O2 -o TorxApp Run.c` and remove the marker.
-- Add `.env.example` with all supported variables and safe defaults.
+- (done) `.env.example` com todas as variáveis suportadas e valores padrão seguros.
+- (done) Falha temporária do modelo derrubava a tarefa inteira: `AgentCore.request_model()`
+  agora repete conexão recusada, timeout, HTTP 408/429/500/502/503/504 e corpo truncado
+  até `AGENT_MAX_RETRIES` vezes, com espera exponencial (`AGENT_RETRY_BACKOFF`). Erros
+  definitivos (404 de modelo inexistente, payload de erro do servidor) falham na hora.
+- (done) O agente podia gastar todas as iterações repetindo a mesma chamada de ferramenta:
+  a terceira chamada idêntica não é executada, o modelo recebe uma correção e, se insistir,
+  a tarefa termina com uma mensagem explícita de loop detectado.
+- Torx-Chat não tem retentativa: uma falha temporária na requisição de streaming encerra a
+  resposta com erro. Reaproveitar a política do agente.
 
 ## P2
 
@@ -61,8 +66,13 @@ Priority legend: P0 (critical) → P3 (nice to have).
 - (done) Split `TorxApp` file/editor methods (`read_lines`, `tree_directory`, `compare_files`,
   `get_file_hash`, ...) into a focused module — the logic now lives in
   `Torx_Coder/workspace.py` and `torx_coder.py` is ~755 lines.
-- Consider pinning `ruff`/`mypy` versions in CI for reproducibility.
-- Make the `Coverage` workflow enforce a minimum threshold once coverage is stable.
+- (done) `ruff==0.17.8` e `mypy==2.5.0` fixados nos workflows de CI.
+- (done) A workflow `Coverage` agora falha abaixo de 85% (`--cov-fail-under=85`).
+- Alinhar o orçamento de contexto do agente com o `num_ctx` do Ollama. O padrão de
+  `AGENT_MAX_CONTEXT_CHARS` (60000 caracteres, ~15k tokens) é maior que o `num_ctx`
+  configurado nos Modelfiles (2048 e 4096), então o Ollama trunca o prompt em silêncio
+  antes do orçamento do agente agir. Adicionar um `AGENT_NUM_CTX` enviado em `options` e
+  derivar o orçamento dele.
 
 ## P3
 

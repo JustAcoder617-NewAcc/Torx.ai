@@ -22,6 +22,7 @@ jobs:
           python-version: '3.13'
           cache: 'pip'
       - name: Install dependencies
-        run: pip install -r requirements.txt mypy
+        # Versão fixa para o type check não mudar de resultado sozinho.
+        run: pip install -r requirements.txt mypy==2.5.0
       - name: Run mypy
         run: mypy --ignore-missing-imports Torx_Chat/torx_chat.py Torx_Coder
