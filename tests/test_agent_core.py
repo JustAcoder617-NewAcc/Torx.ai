@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from unittest.mock import patch
@@ -21,9 +22,13 @@ def make_agent(tools=None, **kwargs):
 
 
 def mock_response(payload, status_code=200):
+    """Resposta equivalente ao stream NDJSON do /api/chat do Ollama."""
+
     response = requests.Response()
     response.status_code = status_code
-    response._content = payload.encode("utf-8") if isinstance(payload, str) else payload
+    body = payload.encode("utf-8") if isinstance(payload, str) else payload
+    response._content = body
+    response.raw = io.BytesIO(body)
     return response
 
 
@@ -67,6 +72,27 @@ def test_agent_core_attributes():
     assert agent.temperature == 0.2
     assert len(agent.messages) == 1
     assert agent.messages[0]["role"] == "system"
+    assert agent.messages[0]["content"] == AgentCore.DEFAULT_SYSTEM_PROMPT
+
+
+def test_agent_uses_the_configured_system_prompt():
+    agent = make_agent(system_prompt="  prompt do projeto  ")
+
+    assert agent.messages[0] == {
+        "role": "system",
+        "content": "  prompt do projeto  ",
+    }
+
+
+@patch.object(requests, "post")
+def test_request_model_sends_the_system_prompt_first(mock_post):
+    mock_post.return_value = _ok_response("ok")
+
+    agent = make_agent(system_prompt="prompt do projeto")
+    agent.request_model()
+
+    messages = mock_post.call_args.kwargs["json"]["messages"]
+    assert messages[0] == {"role": "system", "content": "prompt do projeto"}
 
 
 def test_tool_definitions():
@@ -110,8 +136,30 @@ def test_request_model_posts_and_returns(mock_post):
     args, kwargs = mock_post.call_args
     assert args[0] == "http://localhost:11434/api/chat"
     assert kwargs["json"]["model"] == "qwen2.5"
-    assert kwargs["json"]["stream"] is False
-    assert message == {"role": "assistant", "content": "Resposta do modelo"}
+    assert kwargs["json"]["stream"] is True
+    assert kwargs["stream"] is True
+    assert message["content"] == "Resposta do modelo"
+    assert message["tool_calls"] == []
+
+
+@patch.object(requests, "post")
+def test_request_model_joins_every_streamed_chunk(mock_post):
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": "Res"}}\n'
+        '{"message": {"role": "assistant", "content": "posta"}}\n'
+        '{"message": {"role": "assistant", "content": ""}, "done": true}\n'
+    )
+
+    events = []
+    agent = make_agent(on_event=events.append)
+    message = agent.request_model()
+
+    assert message["content"] == "Resposta"
+    assert message["done"] is True
+    deltas = [
+        event.message for event in events if event.kind == "assistant_delta"
+    ]
+    assert deltas == ["Res", "posta"]
 
 
 @patch.object(requests, "post")
@@ -127,6 +175,36 @@ def test_request_model_raises_on_http_error(mock_post):
 @patch.object(requests, "post")
 def test_request_model_raises_on_invalid_payload(mock_post):
     mock_post.return_value = mock_response('{"status": "ok"}')
+
+    agent = make_agent(max_retries=0)
+
+    with pytest.raises(RuntimeError, match="Resposta inválida"):
+        agent.request_model()
+
+
+@patch.object(requests, "post")
+def test_request_model_closes_the_stream_on_http_errors(mock_post):
+    agent = make_agent(max_retries=0)
+
+    for status_code in (503, 404):
+        response = mock_response("erro do servidor", status_code=status_code)
+
+        with patch.object(response, "close", wraps=response.close) as close:
+            mock_post.return_value = response
+
+            with pytest.raises(RuntimeError):
+                agent.request_model()
+
+        # Sem o close() a conexão do stream fica presa no pool quando a
+        # leitura do corpo de erro falha.
+        assert close.called
+
+
+@patch.object(requests, "post")
+def test_request_model_rejects_a_corrupt_stream(mock_post):
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": "Res"}}\n{"message": {"co'
+    )
 
     agent = make_agent(max_retries=0)
 
@@ -180,7 +258,12 @@ def test_chat_returns_answer_without_tool_calls(mock_post):
 
     assert answer == "Tudo pronto."
     assert agent.messages[-1]["role"] == "assistant"
-    assert [event.kind for event in events] == ["thinking", "final"]
+    # O texto chega em streaming antes do evento final.
+    assert [event.kind for event in events] == [
+        "thinking",
+        "assistant_delta",
+        "final",
+    ]
 
 
 @patch.object(requests, "post")
@@ -617,7 +700,12 @@ def test_explanation_is_not_nudged_into_calling_a_tool(mock_post):
     answer = agent.chat("explique app.py")
 
     assert answer == "O arquivo app.py soma dois números."
-    assert [event.kind for event in events] == ["thinking", "final"]
+    # O texto chega em streaming antes do evento final.
+    assert [event.kind for event in events] == [
+        "thinking",
+        "assistant_delta",
+        "final",
+    ]
     assert mock_post.call_count == 1
 
 
@@ -843,6 +931,149 @@ def test_nudge_instruction_is_removed_even_after_context_trimming(mock_post):
         for message in agent.messages
     )
 
+
+@patch.object(requests, "post")
+def test_nudge_instruction_is_removed_when_the_request_fails(mock_post):
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Vou criar o arquivo."}}'
+        ),
+        requests.ConnectionError("conexao caiu"),
+    ]
+
+    agent = make_agent(max_iterations=3, max_retries=0, retry_backoff=0)
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.chat("crie algo")
+
+    assert all(
+        AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
+        for message in agent.messages
+    )
+    assert [message["role"] for message in agent.messages] == [
+        "system",
+        "user",
+        "assistant",
+    ]
+
+
+def test_load_dotenv_accepts_a_utf8_bom(tmp_path, monkeypatch):
+    env_file = tmp_path / "bom.env"
+    env_file.write_bytes(b"\xef\xbb\xbfTORX_TEST_BOM=valor\n")
+    monkeypatch.delenv("TORX_TEST_BOM", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["TORX_TEST_BOM"] == "valor"
+        assert "\ufeffTORX_TEST_BOM" not in os.environ
+    finally:
+        os.environ.pop("TORX_TEST_BOM", None)
+
+
+def test_load_dotenv_accepts_export_prefix_and_inline_comments(
+    tmp_path, monkeypatch
+):
+    env_file = tmp_path / "shell.env"
+    env_file.write_text(
+        "export TORX_TEST_EXPORT=modelo:1b\t# tag removida\n"
+        "TORX_TEST_INLINE=Torx.ai:latest # modelo do chatbot\n"
+        "TORX_TEST_HASH=abc#123\n",
+        encoding="utf-8",
+    )
+    names = ["TORX_TEST_EXPORT", "TORX_TEST_INLINE", "TORX_TEST_HASH"]
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["TORX_TEST_EXPORT"] == "modelo:1b"
+        assert os.environ["TORX_TEST_INLINE"] == "Torx.ai:latest"
+        # "#" sem espaço antes faz parte do valor.
+        assert os.environ["TORX_TEST_HASH"] == "abc#123"
+        assert "export TORX_TEST_EXPORT" not in os.environ
+    finally:
+        for name in names:
+            os.environ.pop(name, None)
+
+
+def test_load_dotenv_ignores_an_undecodable_file(tmp_path, monkeypatch):
+    env_file = tmp_path / "utf16.env"
+    env_file.write_bytes("TORX_TEST_BROKEN=valor\n".encode("utf-16"))
+    monkeypatch.delenv("TORX_TEST_BROKEN", raising=False)
+
+    core._load_dotenv(env_file)
+
+    assert "TORX_TEST_BROKEN" not in os.environ
+
+
+def _parse_env_value(raw_line):
+    assignment = core._parse_env_line(raw_line)
+    return None if assignment is None else assignment[1]
+
+
+def test_env_parser_matches_python_dotenv_quoting():
+    dotenv_values = pytest.importorskip("dotenv").dotenv_values
+
+    samples = [
+        'KEY="valor"',
+        'KEY="valor" # comentario',
+        "KEY='valor'  # comentario",
+        "KEY=valor # comentario",
+        'KEY="valor # nao e comentario"',
+        'export KEY="valor" # c',
+        'KEY="valor"# sem espaco',
+        "KEY=abc#123",
+        'KEY=""',
+        'KEY="a=b"',
+        'KEY="v"x',
+        'KEY="unclosed',
+        'KEY="a\\"b"',
+        "KEY='a\\'b'",
+        "KEY='a\\nb'",
+        'KEY=#abc',
+        'KEY= #abc',
+    ]
+
+    for sample in samples:
+        expected = dotenv_values(stream=io.StringIO(sample + "\n")).get("KEY")
+        assert _parse_env_value(sample) == expected, sample
+
+
+def test_load_dotenv_drops_quotes_before_an_inline_comment(tmp_path, monkeypatch):
+    env_file = tmp_path / "quoted.env"
+    env_file.write_text(
+        'AGENT_MODEL="qwen2.5-coder:3b"  # modelo do agente\n'
+        "export MODEL_QUOTED='Torx.ai:latest'\t# tag fixa\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_QUOTED", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["AGENT_MODEL"] == "qwen2.5-coder:3b"
+        assert os.environ["MODEL_QUOTED"] == "Torx.ai:latest"
+    finally:
+        os.environ.pop("AGENT_MODEL", None)
+        os.environ.pop("MODEL_QUOTED", None)
+
+
+def test_agent_model_ignores_quotes_and_trailing_comment(tmp_path, monkeypatch):
+    env_file = tmp_path / "app.env"
+    env_file.write_text(
+        'AGENT_MODEL="modelo-do-app"  # comentario\n', encoding="utf-8"
+    )
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert make_agent().model == "modelo-do-app"
+    finally:
+        os.environ.pop("AGENT_MODEL", None)
 
 # ---------------------------------------------------------------------------
 # Repetição de falhas temporárias (AGENT_MAX_RETRIES / AGENT_RETRY_BACKOFF)

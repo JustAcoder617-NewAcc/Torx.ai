@@ -14,22 +14,136 @@ import requests
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
+_ENV_ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
+
+# Em aspas simples o python-dotenv só decodifica \\ e \'; as demais sequências
+# continuam literais.
+_ENV_SINGLE_QUOTE_ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+}
+
+
+def _split_quoted_value(value):
+    """Separa o conteúdo de um valor entre aspas do que vem depois delas.
+
+    Devolve `(conteúdo, resto)` ou `None` quando as aspas não fecham.
+    """
+
+    quote = value[0]
+    index = 1
+
+    while index < len(value):
+        char = value[index]
+
+        if char == "\\":
+            index += 2
+            continue
+
+        if char == quote:
+            return value[1:index], value[index + 1:]
+
+        index += 1
+
+    return None
+
+
+def _unescape_quoted_value(value, quote):
+    escapes = _ENV_ESCAPES if quote == '"' else _ENV_SINGLE_QUOTE_ESCAPES
+    result = []
+    index = 0
+
+    while index < len(value):
+        char = value[index]
+
+        if char == "\\" and index + 1 < len(value):
+            replacement = escapes.get(value[index + 1])
+
+            if replacement is not None:
+                result.append(replacement)
+                index += 2
+                continue
+
+        result.append(char)
+        index += 1
+
+    return "".join(result)
+
+
+def _parse_env_line(raw_line):
+    line = raw_line.strip()
+
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+
+    key, value = line.split("=", 1)
+    key = key.strip()
+
+    # O python-dotenv, que carrega o mesmo arquivo nas aplicações, aceita o
+    # prefixo "export" herdado dos arquivos escritos para o shell.
+    if key.startswith("export "):
+        key = key[len("export "):].strip()
+
+    # "#" só abre comentário quando há um espaço antes dele; logo, um "#" que
+    # já é o primeiro caractere depois do "=" é literal (`K=#x`) ou abre um
+    # comentário que esvazia o valor (`K= #x`).
+    starts_with_comment = value[:1].isspace() and value.lstrip().startswith("#")
+
+    value = value.strip()
+
+    if starts_with_comment:
+        return key, ""
+
+    if value[:1] in ("'", '"'):
+        quoted = _split_quoted_value(value)
+
+        if quoted is None:
+            return None
+
+        inner, remainder = quoted
+        remainder = remainder.strip()
+
+        # Depois das aspas só pode vir o fim da linha ou um comentário; o
+        # python-dotenv descarta a linha quando há qualquer outro texto.
+        if remainder and not remainder.startswith("#"):
+            return None
+
+        return key, _unescape_quoted_value(inner, value[0])
+
+    # Comentário inline: só vale precedido de espaço, como no python-dotenv.
+    for marker in (" #", "\t#"):
+        index = value.find(marker)
+        if index != -1:
+            value = value[:index].rstrip()
+
+    return key, value
+
+
 def _load_dotenv(dotenv_path=None):
     path = ENV_PATH if dotenv_path is None else Path(dotenv_path)
 
     try:
-        with open(path, encoding="utf-8") as env_file:
+        # utf-8-sig: editores do Windows gravam .env com BOM e, sem removê-lo,
+        # a primeira chave viraria "\ufeffLLM_MODEL" e seria ignorada.
+        with open(path, encoding="utf-8-sig") as env_file:
             for raw_line in env_file:
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
+                assignment = _parse_env_line(raw_line)
+
+                if assignment is None:
                     continue
-                key, value = line.split("=", 1)
-                key = key.strip()
-                value = value.strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-                    value = value[1:-1]
-                os.environ.setdefault(key, value)
-    except OSError:
+
+                key, value = assignment
+
+                if key:
+                    os.environ.setdefault(key, value)
+    except (OSError, UnicodeDecodeError):
         pass
 
 
@@ -145,6 +259,8 @@ COMUNICAÇÃO E LIMITES
 - Se algo não puder ser concluído, diga claramente o que ficou pendente.
 """
 
+    # Promessas de ação que o modelo costuma escrever em vez de chamar a
+    # ferramenta correspondente.
     _ACTION_PROMISE_HINTS = (
         "vou criar",
         "vou escrever",
@@ -422,7 +538,6 @@ COMUNICAÇÃO E LIMITES
                     }
                 }
             },
-
             {
                 "type": "function",
                 "function": {
@@ -811,7 +926,6 @@ COMUNICAÇÃO E LIMITES
         )
 
     def _request_model_once(self):
-
         try:
             response = requests.post(
                 f"{self.base_url}/api/chat",
@@ -819,65 +933,153 @@ COMUNICAÇÃO E LIMITES
                     "model": self.model,
                     "messages": self.messages,
                     "tools": self.tool_definitions,
-                    "stream": False,
+                    "stream": True,
                     "options": {
                         "temperature": self.temperature
                     }
                 },
-                timeout=self.timeout
+                timeout=self.timeout,
+                stream=True
             )
+
         except requests.Timeout as error:
             raise _TransientModelError(
                 f"Tempo limite excedido ao aguardar resposta do modelo "
                 f"({self.base_url}): {error}"
             ) from error
+
         except requests.RequestException as error:
             raise _TransientModelError(
                 f"Falha ao conectar com o servidor do modelo "
                 f"({self.base_url}): {error}"
             ) from error
 
-        if response.status_code in self.RETRYABLE_STATUS_CODES:
-            detail = response.text.strip()[:500]
-            raise _TransientModelError(
-                f"Erro HTTP {response.status_code} do servidor do modelo: "
-                f"{detail or 'sem detalhes'}"
-            )
-
+        # A resposta é aberta em modo streaming: o close() garante a devolução
+        # da conexão ao pool mesmo quando a leitura do corpo de erro falha.
         if response.status_code >= 400:
-            detail = response.text.strip()[:500]
-            raise RuntimeError(
-                f"Erro HTTP {response.status_code} do servidor do modelo: "
-                f"{detail or 'sem detalhes'}"
-            )
+            try:
+                detail = response.text.strip()[:500]
+            except requests.RequestException:
+                detail = ""
 
-        try:
-            data = response.json()
-        except ValueError as error:
-            # Corpo truncado ou página de erro de um proxy: Vale repetir.
-            raise _TransientModelError(
-                "Resposta inválida recebida do Ollama."
-            ) from error
+            response.close()
 
-        if not isinstance(data, dict) or "message" not in data:
-            if isinstance(data, dict) and data.get("error"):
-                raise RuntimeError(
-                    f"Erro do servidor do modelo: "
-                    f"{str(data['error'])[:500]}"
+            if response.status_code in self.RETRYABLE_STATUS_CODES:
+                raise _TransientModelError(
+                    f"Erro HTTP {response.status_code} do servidor do modelo: "
+                    f"{detail or 'sem detalhes'}"
                 )
 
             raise RuntimeError(
+                f"Erro HTTP {response.status_code} do servidor do modelo: "
+                f"{detail or 'sem detalhes'}"
+            )
+
+        content_parts = []
+        tool_calls = []
+        thinking_parts = []
+        done = False
+        done_reason = None
+        received_message = False
+
+        try:
+            for line in response.iter_lines():
+                if not line:
+                    continue
+
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError as error:
+                    # O Ollama sempre fecha o stream com um objeto "done".
+                    # Uma linha ilegível significa corpo truncado ou página de
+                    # erro de um proxy: aceitar o texto parcial faria a tarefa
+                    # terminar com uma resposta incompleta.
+                    raise _TransientModelError(
+                        "Resposta inválida recebida do Ollama: "
+                        "stream interrompido."
+                    ) from error
+
+                if not isinstance(data, dict):
+                    raise _TransientModelError(
+                        "Resposta inválida recebida do Ollama."
+                    )
+
+                if data.get("error"):
+                    raise RuntimeError(
+                        f"Erro do servidor do modelo: "
+                        f"{str(data['error'])[:500]}"
+                    )
+
+                if "done" in data:
+                    done = bool(data.get("done"))
+
+                if data.get("done_reason") is not None:
+                    done_reason = data.get("done_reason")
+
+                message = data.get("message")
+
+                if message is None:
+                    # Só o objeto final de alguns servidores vem sem "message".
+                    continue
+
+                if not isinstance(message, dict):
+                    raise _TransientModelError(
+                        "Resposta inválida recebida do Ollama."
+                    )
+
+                received_message = True
+
+                # STREAMING DO THINKING REAL DO MODELO
+                thinking = (
+                    message.get("thinking")
+                    or message.get("reasoning")
+                    or message.get("reasoning_content")
+                    or ""
+                )
+
+                if isinstance(thinking, str) and thinking:
+                    thinking_parts.append(thinking)
+                    self.emit("thinking_delta", thinking)
+
+                # Resposta pública do modelo em tempo real.
+                content = message.get("content")
+
+                if content is not None and not isinstance(content, str):
+                    # Alguns servidores devolvem números ou listas no campo
+                    # content; descartá-los perderia a resposta inteira.
+                    content = str(content)
+
+                if content:
+                    content_parts.append(content)
+                    self.emit("assistant_delta", content)
+
+                # Preserva chamadas de ferramentas.
+                incoming_tools = message.get("tool_calls")
+
+                if isinstance(incoming_tools, list) and incoming_tools:
+                    tool_calls = incoming_tools
+
+        except requests.RequestException as error:
+            raise _TransientModelError(
+                f"Conexão interrompida durante o streaming: {error}"
+            ) from error
+
+        finally:
+            response.close()
+
+        if not received_message and not done:
+            raise RuntimeError(
                 "Resposta inválida recebida do Ollama."
             )
 
-        message = data["message"]
-
-        if not isinstance(message, dict):
-            raise RuntimeError(  # noqa: TRY004 - validação de resposta da API
-                "Resposta inválida recebida do Ollama."
-            )
-
-        return message
+        return {
+            "role": "assistant",
+            "content": "".join(content_parts),
+            "thinking": "".join(thinking_parts),
+            "tool_calls": tool_calls,
+            "done": done,
+            "done_reason": done_reason,
+        }
 
     @staticmethod
     def _parse_tool_arguments(arguments):
@@ -1038,11 +1240,14 @@ COMUNICAÇÃO E LIMITES
         return compacted
 
     def _turn_spans(self):
-        """Intervalos [início, fim) de cada turno do usuário no histórico."""
         spans = []
-        index = 1
+        index = 0
 
         while index < len(self.messages):
+            if self._message_role(self.messages[index]) != "user":
+                index += 1
+                continue
+
             start = index
             index += 1
 
@@ -1143,39 +1348,53 @@ COMUNICAÇÃO E LIMITES
             self.emit(
                 "thinking",
                 f"Iteração {iteration + 1}/{self.max_iterations}: "
-                "analisando o próximo passo..."
+                "aguardando o modelo..."
             )
 
             self.apply_context_budget()
 
-            message = self.request_model()
+            try:
+                raw_message = self.request_model()
+            finally:
+                # A instrução temporária já foi enviada na requisição acima.
+                # Mantê-la no histórico pediria execução de ferramenta de novo
+                # em turnos futuros e sem relação, então ela sai do histórico
+                # mesmo quando a requisição falha. O descarte é feito por
+                # identidade porque o orçamento de contexto pode deslocar os
+                # índices das mensagens.
+                if nudge_message is not None:
+                    self._discard_message(nudge_message)
+                    nudge_message = None
 
-            # Temporary instruction: the model already received it in the
-            # request above. Keeping it in the history would ask for tool
-            # execution again in later, unrelated turns. It is located by
-            # identity because the context budget can shift message indexes.
-            if nudge_message is not None:
-                self._discard_message(nudge_message)
-                nudge_message = None
+            done_reason = raw_message.get("done_reason")
 
-            message.setdefault("role", "assistant")
-
-            content = message.get("content")
-
+            content = raw_message.get("content")
             if content is None:
                 content = ""
             elif not isinstance(content, str):
                 content = str(content)
 
-            message["content"] = content
-
-            self.messages.append(message)
-
-            tool_calls = message.get("tool_calls") or []
-
+            tool_calls = raw_message.get("tool_calls") or []
             if not isinstance(tool_calls, list):
                 tool_calls = []
 
+            # Mantém apenas campos esperados do protocolo de chat no histórico.
+            history_message = {
+                "role": "assistant",
+                "content": content,
+            }
+            if tool_calls:
+                history_message["tool_calls"] = tool_calls
+
+            self.messages.append(history_message)
+
+            if done_reason == "length":
+                self.emit(
+                    "warning",
+                    "O modelo atingiu o limite de tokens/contexto (done_reason='length')."
+                )
+
+            # O modelo encerrou sem chamar ferramentas.
             if not tool_calls:
                 if (
                     nudge_count < 1
@@ -1195,7 +1414,13 @@ COMUNICAÇÃO E LIMITES
                     self.messages.append(nudge_message)
                     continue
 
-                self.emit("final", "Tarefa finalizada.")
+                reason_suffix = f" ({done_reason})" if done_reason else ""
+                if not content.strip():
+                    self.emit(
+                        "warning",
+                        f"Modelo encerrou sem ferramentas e sem resposta{reason_suffix}."
+                    )
+                self.emit("final", f"Tarefa finalizada{reason_suffix}.")
                 return content
 
             if content.strip():
@@ -1206,7 +1431,11 @@ COMUNICAÇÃO E LIMITES
 
             for call in tool_calls:
 
-                function = call.get("function") if isinstance(call, dict) else None
+                function = (
+                    call.get("function")
+                    if isinstance(call, dict)
+                    else None
+                )
 
                 if not isinstance(function, dict):
                     result = "Erro: chamada de ferramenta inválida."
@@ -1224,14 +1453,17 @@ COMUNICAÇÃO E LIMITES
 
                 if tool_name not in self.available_tools:
                     available = ", ".join(sorted(self.available_tools))
+
                     result = (
                         f"Erro: ferramenta desconhecida "
                         f"'{tool_name}'. Ferramentas disponíveis: {available}."
                     )
+
                     self.emit(
                         "tool_error",
                         f"{tool_name} -> ferramenta desconhecida"
                     )
+
                     self._append_tool_message(tool_name, result)
                     continue
 
@@ -1241,7 +1473,12 @@ COMUNICAÇÃO E LIMITES
 
                 if parse_error is not None:
                     result = f"Erro: {parse_error}"
-                    self.emit("tool_error", f"{tool_name} -> {parse_error}")
+
+                    self.emit(
+                        "tool_error",
+                        f"{tool_name} -> {parse_error}"
+                    )
+
                     self._append_tool_message(tool_name, result)
                     continue
 
@@ -1254,25 +1491,29 @@ COMUNICAÇÃO E LIMITES
                     identical_calls = 1
 
                 if identical_calls >= self.MAX_IDENTICAL_TOOL_CALLS:
+
                     loop_corrections += 1
 
                     if loop_corrections > self.MAX_LOOP_CORRECTIONS:
+
                         result = (
                             f"Erro: loop detectado em {tool_name}; "
                             "a tarefa foi interrompida."
                         )
+
                         self._append_tool_message(tool_name, result)
+
                         self.emit(
                             "warning",
                             f"Loop detectado: {tool_name} foi chamada "
                             f"{identical_calls} vezes com os mesmos "
                             "argumentos; a tarefa foi interrompida."
                         )
+
                         return (
                             f"Loop de ferramentas detectado: {tool_name} foi "
                             "chamada repetidamente com os mesmos argumentos "
-                            "sem progresso. A tarefa foi interrompida; "
-                            "reformule o pedido ou informe os dados que faltam."
+                            "sem progresso. A tarefa foi interrompida."
                         )
 
                     result = (
@@ -1281,11 +1522,12 @@ COMUNICAÇÃO E LIMITES
                         "argumentos, sem progresso. Não repita esta chamada: "
                         "use o resultado anterior ou mude de estratégia."
                     )
+
                     self.emit(
                         "warning",
-                        f"{tool_name} repetida sem progresso; "
-                        "solicitando outra estratégia ao modelo."
+                        f"{tool_name} repetida sem progresso."
                     )
+
                     self._append_tool_message(tool_name, result)
                     continue
 
@@ -1296,8 +1538,12 @@ COMUNICAÇÃO E LIMITES
 
                 try:
                     if self.tools is None:
-                        raise RuntimeError("Nenhuma ferramenta configurada.")
+                        raise RuntimeError(
+                            "Nenhuma ferramenta configurada."
+                        )
+
                     result = self.tools.execute(tool_name, arguments)
+
                 except Exception as error:  # noqa: BLE001 - falha de ferramenta deve voltar ao modelo
                     result = f"Erro: ferramenta {tool_name}: {error}"
 
@@ -1306,12 +1552,14 @@ COMUNICAÇÃO E LIMITES
                 if self._is_error_result(result_text):
                     self.emit(
                         "tool_error",
-                        f"{tool_name} -> {self._summarize_result(result_text)}"
+                        f"{tool_name} -> "
+                        f"{self._summarize_result(result_text)}"
                     )
                 else:
                     self.emit(
                         "tool_end",
-                        f"{tool_name} -> {self._summarize_result(result_text)}"
+                        f"{tool_name} -> "
+                        f"{self._summarize_result(result_text)}"
                     )
 
                 self._append_tool_message(

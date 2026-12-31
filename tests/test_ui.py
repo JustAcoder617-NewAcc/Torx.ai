@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from textual.widgets import Input
+from textual.widgets import Input, Static
 
 from Torx_Coder.core import AgentEvent
 from Torx_Coder.torx_coder import TorxApp
@@ -19,7 +19,7 @@ def test_clear_chat_is_blocked_while_busy(monkeypatch):
         lambda author, message, style="white": logs.append((author, message)),
     )
 
-    app.action_clear_chat()
+    asyncio.run(app.action_clear_chat())
 
     assert len(app.agent.messages) == 2
     assert any("Aguarde" in message for _, message in logs)
@@ -129,6 +129,14 @@ def test_agent_events_keep_order_and_final_status(tmp_path, monkeypatch):
         "write_log",
         lambda author, message, style="white": logs.append((author, message)),
     )
+    # A resposta final sem streaming é renderizada como Markdown.
+    monkeypatch.setattr(
+        app,
+        "write_markdown_response",
+        lambda message, classes="response-md": logs.append(
+            ("TORX", message)
+        ),
+    )
     monkeypatch.setattr(
         app,
         "set_status",
@@ -170,3 +178,40 @@ def test_agent_events_keep_order_and_final_status(tmp_path, monkeypatch):
         "list_files -> a.py"
     ) < messages.index("Resposta final")
     assert statuses[-1] == "TASK COMPLETED"
+
+
+def test_thinking_block_is_separated_from_the_answer(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = TorxApp()
+
+    def rendered_texts():
+        texts = []
+
+        for child in app.query_one("#chat-log").children:
+            if not isinstance(child, Static):
+                continue
+
+            plain = getattr(child.content, "plain", None)
+
+            if isinstance(plain, str):
+                texts.append(plain)
+
+        return texts
+
+    async def scenario():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+
+            app.handle_thinking_delta("pensando")
+            app.handle_assistant_delta("resposta")
+
+            for _ in range(50):
+                await asyncio.sleep(0.01)
+                if any("────" in text for text in rendered_texts()):
+                    break
+
+            return rendered_texts()
+
+    texts = asyncio.run(scenario())
+
+    assert any("TORX >" in text and "────" in text for text in texts)

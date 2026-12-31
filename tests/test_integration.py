@@ -9,16 +9,19 @@ tests do not cover:
 
 No real Ollama instance or model download is required: the launcher is driven
 with a fake ``python3`` on PATH and the applications are constructed from a
-controlled environment.
+controlled environment. The launcher is also run once against the interpreter
+that executes the suite, to prove the C binary reaches the real entry points.
 """
 
 import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,6 +32,7 @@ CODER_MODULE = ROOT / "Torx_Coder" / "torx_coder.py"
 CHAT_MODELFILE = ROOT / "Torx_Configs" / "Torx_Configs"
 CODER_MODELFILE = ROOT / "Torx_Configs" / "Torx_Coder_Configs"
 README = ROOT / "README.md"
+ENV_EXAMPLE = ROOT / ".env.example"
 
 # Command strings the launcher must dispatch to, matching the README.
 CHAT_COMMAND = "python3 Torx_Chat/torx_chat.py"
@@ -363,16 +367,21 @@ def test_each_app_resolves_its_own_model_variable(monkeypatch):
 
 def test_modelfile_base_models_match_the_technology_matrix():
     assert _modelfile_from(CHAT_MODELFILE) == "qwen2.5:3b"
-    assert _modelfile_from(CODER_MODELFILE) == "qwen2.5-coder:3b"
+    # O Modelfile do agente é criado sobre o lfm3; as interfaces usam
+    # qwen2.5-coder:3b como padrão quando AGENT_MODEL não é definido.
+    assert _modelfile_from(CODER_MODELFILE) == "lfm3"
 
 
-def test_coder_modelfile_base_matches_the_coder_default(monkeypatch):
+def test_coder_default_model_is_documented_next_to_the_modelfile_base(monkeypatch):
     from Torx_Coder.torx_coder import TorxApp
 
     _clear_config_env(monkeypatch)
     default_model = TorxApp().model
+    readme = README.read_text(encoding="utf-8")
 
-    assert default_model == _modelfile_from(CODER_MODELFILE)
+    assert default_model == "qwen2.5-coder:3b"
+    assert _modelfile_from(CODER_MODELFILE) in readme
+    assert default_model in readme
 
 
 def test_readme_documents_every_configuration_variable():
@@ -402,3 +411,176 @@ def test_readme_only_documents_variables_the_code_reads():
 
     # Every documented variable is actually consumed by the applications.
     assert documented <= names
+
+
+# ---------------------------------------------------------------------------
+# Launcher <-> interpretador real e apps reais
+# ---------------------------------------------------------------------------
+
+def _interpreter_path_prefix():
+    """Diretório do interpretador atual: garante um ``python3`` no PATH.
+
+    ``sys.executable`` não é resolvido de propósito: em um virtualenv ele é um
+    link simbólico, e resolver apontaria para o interpretador do sistema, sem
+    as dependências do projeto.
+    """
+
+    return str(Path(sys.executable).parent)
+
+
+def _copied_app_tree(tmp_path):
+    """Copia as aplicações para um diretório limpo, sem ``.env``."""
+
+    for name in ("Torx_Chat", "Torx_Coder"):
+        shutil.copytree(
+            ROOT / name,
+            tmp_path / name,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+
+
+def _real_app_env(extra=None):
+    env = dict(os.environ)
+    for name in CONFIG_VARS:
+        env.pop(name, None)
+
+    env.update(extra or {})
+    env["PATH"] = f"{_interpreter_path_prefix()}:/usr/bin:/bin"
+    return env
+
+
+@pytest.mark.parametrize("choice", ["1", "2"])
+def test_launcher_reaches_the_real_applications(launcher, tmp_path, choice):
+    """O binário precisa chegar aos entry points reais e propagar a saída.
+
+    Sem ``.env`` e com um provedor inválido, cada aplicação encerra com código 1
+    e a mensagem de erro de configuração. O teste falha se o interpretador não
+    encontrar o script/módulo, se a cadeia de imports (Textual, Rich, requests,
+    dotenv) estiver quebrada ou se o código de saída se perder no launcher.
+    """
+
+    app_root = tmp_path / "app"
+    app_root.mkdir()
+    _copied_app_tree(app_root)
+
+    binary = app_root / "TorxApp"
+    shutil.copy2(launcher, binary)
+
+    result = subprocess.run(
+        [str(binary), choice],
+        text=True,
+        capture_output=True,
+        env=_real_app_env({"LLM_PROVIDER": "openai"}),
+        cwd=str(app_root),
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "Erro de configuração" in result.stderr
+    assert "Provedor não suportado: openai" in result.stderr
+    assert "No module named" not in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# .env.example <-> código <-> Modelfiles
+# ---------------------------------------------------------------------------
+
+def _env_example_values():
+    values = dotenv_values(ENV_EXAMPLE)
+    return {key: value for key, value in values.items() if key}
+
+
+# Alias histórico aceito pelo Torx-Chat e coberto pelo README, mas omitido do
+# exemplo para não confundir quem copia o arquivo.
+LEGACY_ALIASES = {"AGENT_SYSTEM_PROMPT_CHABOT"}
+
+
+def test_env_example_lists_every_variable_the_code_reads():
+    names = _read_source_env_names() - LEGACY_ALIASES
+
+    assert names, "nenhuma variável de configuração encontrada no código"
+    assert sorted(names - set(_env_example_values())) == []
+
+
+def test_env_example_has_no_unused_variable():
+    names = _read_source_env_names()
+
+    unused = sorted(set(_env_example_values()) - names)
+
+    assert unused == []
+
+
+def test_readme_documents_every_variable_of_the_example_file():
+    readme = README.read_text(encoding="utf-8")
+
+    missing = sorted(
+        key for key in _env_example_values() if key not in readme
+    )
+
+    assert missing == []
+
+
+def test_env_example_models_match_the_modelfiles():
+    values = _env_example_values()
+
+    assert values["LLM_MODEL"] == _modelfile_from(CHAT_MODELFILE)
+    # AGENT_MODEL aponta para o modelo base do agente baixado no README, não
+    # para o Torx-Coder criado a partir do Modelfile.
+    assert values["AGENT_MODEL"] == "qwen2.5-coder:3b"
+
+
+def test_env_example_configures_both_apps(monkeypatch, tmp_path):
+    """O arquivo de exemplo precisa iniciar as duas aplicações sem ajustes."""
+
+    from Torx_Chat.torx_chat import TorxChatApp
+    from Torx_Coder.torx_coder import TorxApp
+
+    values = _env_example_values()
+
+    for name in CONFIG_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+
+    monkeypatch.chdir(tmp_path)
+
+    chat = TorxChatApp()
+    coder = TorxApp()
+
+    assert chat.model == values["LLM_MODEL"]
+    assert coder.model == values["AGENT_MODEL"]
+    assert chat.base_url == coder.base_url == values["OLLAMA_BASE_URL"]
+    assert chat.temperature == coder.temperature == float(values["TEMPERATURE"])
+    assert chat.max_tokens == int(values["MAX_TOKENS"])
+    assert coder.max_iterations == int(values["MAX_ITERATIONS"])
+    assert chat.chatbot_name == values["CHATBOT_NAME"]
+    assert chat.system_prompt == values["AGENT_SYSTEM_PROMPT_CHATBOT"]
+    assert coder.system_prompt == values["AGENT_SYSTEM_PROMPT"]
+
+
+# ---------------------------------------------------------------------------
+# Launcher: sinais e entrada padrão
+# ---------------------------------------------------------------------------
+
+def test_launcher_maps_a_killed_child_to_128_plus_signal(launcher, tmp_path):
+    """O filho morto por sinal precisa virar 128+n, nunca 0."""
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    script = bindir / "python3"
+    script.write_text("#!/bin/sh\nkill -TERM $$\n", encoding="utf-8")
+    script.chmod(0o755)
+
+    result = _run_launcher(launcher, ["2"], bindir)
+
+    assert result.returncode == 128 + 15
+
+
+def test_launcher_rejects_an_empty_menu_input(launcher, tmp_path):
+    bindir, log = _fake_python(tmp_path)
+    result = _run_launcher(launcher, [], bindir, stdin="")
+
+    assert result.returncode == 1
+    assert "Opção inválida" in result.stderr
+    assert not log.exists()

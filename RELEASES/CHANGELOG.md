@@ -19,7 +19,7 @@ pelo AI Releaser, validado com 181 testes e as nove verificações de CI verdes.
   `/model`, `/exit` e atalhos `Ctrl+C`, `Ctrl+L`, `Ctrl+R`.
 - **Torx-Code** (`Torx_Coder/`): agente de programação de terminal com loop de
   ferramentas limitado por `MAX_ITERATIONS`.
-- **25 ferramentas de workspace**: leitura e exploração (`list_files`,
+- **20 ferramentas de workspace**: leitura e exploração (`list_files`,
   `list_directory`, `read_file`, `read_lines`, `search_files`, `search_content`,
   `inspect_file`, `tree_directory`), escrita e organização (`write_file`,
   `edit_file`, `delete_file`, `create_directory`, `rename_file`, `copy_file`,

@@ -23,7 +23,7 @@ referência completa dos commits incluídos em cada release.
 
 O repositório não possuía tags nem releases. O primeiro release oficial parte de
 `1.0.0`, que é o ponto inicial do versionamento semântico: o projeto já entrega um
-chatbot de terminal, um agente de programação com 25 ferramentas, um launcher
+chatbot de terminal, um agente de programação com 20 ferramentas, um launcher
 compilado, documentação de instalação e uma suíte de 181 testes com as nove
 verificações de CI verdes. Não houve, portanto, incremento `PATCH`, `MINOR` ou
 `MAJOR` — a versão foi estabelecida, não incrementada.

@@ -29,7 +29,7 @@ Priority legend: P0 (critical) → P3 (nice to have).
   argumentos, fazia `strcmp(argv[1], "1")` com `argv[1] == NULL`, terminando em
   segfault (SIGSEGV). O fonte agora reproduz o menu do binário e propaga o
   código de saída do processo filho (`WIFEXITED`/`WEXITSTATUS`). O binário
-  `TorxApp` versionado ainda corresponde ao fonte anterior (ver P1).
+  `TorxApp` versionado foi recompilado a partir desse fonte (ver P1).
 - (done) Remove stdlib packages (`hashlib`, `difflib`) from `requirements.txt` so
   dependency installation, pytest, mypy, Coverage and Dependency Audit succeed.
 - (done) Fix Ruff findings (missing/unused imports, import order, SIM102).
@@ -102,6 +102,9 @@ Priority legend: P0 (critical) → P3 (nice to have).
 
 - `TorxApp` (repo root) is a prebuilt ELF launcher, not source.
 - `Run.c` is a small C launcher; `TorxApp` is its compiled artifact and was rebuilt in
-  run 4, so the two are in sync.
+  run 4, so the two are in sync. The committed binary matches a clean
+  `gcc -O2 -Wall -Wextra -o TorxApp Run.c` build byte for byte and
+  `tests/test_integration.py` fails if it drifts from the source again. Rebuild it after
+  every change to `Run.c`.
 - The CTO docs directory is excluded by `rebase.sh` sparse-checkout; the files remain
   in git history and on the remote.
