@@ -22,6 +22,7 @@ jobs:
           python-version: '3.13'
           cache: 'pip'
       - name: Install Ruff
-        run: pip install ruff
+        # Versão fixa para o lint não mudar de resultado sem alteração de código.
+        run: pip install ruff==0.17.8
       - name: Run Ruff check
         run: ruff check .
