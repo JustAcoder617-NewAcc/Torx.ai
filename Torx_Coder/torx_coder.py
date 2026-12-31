@@ -17,7 +17,6 @@ from .core import AgentCore, AgentEvent, sanitize_text
 from .tools import Tools
 from .workspace import Workspace
 
-
 # ============================================================
 # CONFIGURATION
 # ============================================================
@@ -563,7 +562,11 @@ class TorxApp(App):
             self._stream_buffer = ""
             self._last_stream_flush = 0.0
 
-            if self._thinking_started:
+            # Capturado antes do reset: o separador só aparece quando houve
+            # bloco de thinking renderizado logo antes da resposta.
+            had_thinking = self._thinking_started
+
+            if had_thinking:
                 thinking_widget = self._thinking_widget
                 thinking_text = self._thinking_buffer
                 self._thinking_started = False
@@ -578,7 +581,7 @@ class TorxApp(App):
                 )
 
             prefix = Text()
-            if self._thinking_started:
+            if had_thinking:
                 prefix.append("\n────────────────────────────\n", style="dim")
             prefix.append("\nTORX > ", style="bold white")
             log.mount(Static(prefix, markup=False))
@@ -835,7 +838,7 @@ class TorxApp(App):
                 "green"
             )
 
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - erro inesperado precisa ser exibido na UI
 
             self.write_log(
                 "ERROR",
