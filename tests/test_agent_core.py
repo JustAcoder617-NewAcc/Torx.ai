@@ -628,3 +628,30 @@ def test_nudge_instruction_is_removed_from_history(mock_post):
         AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
         for message in agent.messages
     )
+
+
+@patch.object(requests, "post")
+def test_nudge_instruction_is_removed_when_the_request_fails(mock_post):
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Vou criar o arquivo."}}'
+        ),
+        requests.ConnectionError("conexao caiu"),
+    ]
+
+    agent = make_agent(max_iterations=3)
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.chat("crie algo")
+
+    assert all(
+        AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
+        for message in agent.messages
+    )
+    assert [message["role"] for message in agent.messages] == [
+        "system",
+        "user",
+        "assistant",
+    ]
+
+

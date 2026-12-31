@@ -834,14 +834,16 @@ COMUNICAÇÃO E LIMITES
                 "analisando o próximo passo..."
             )
 
-            message = self.request_model()
-
-            # Temporary instruction: the model already received it in the
-            # request above. Keeping it in the history would ask for tool
-            # execution again in later, unrelated turns.
-            if nudge_index is not None:
-                del self.messages[nudge_index]
-                nudge_index = None
+            try:
+                message = self.request_model()
+            finally:
+                # Temporary instruction: the model already received it in the
+                # request above. Keeping it in the history would ask for tool
+                # execution again in later, unrelated turns — so it is removed
+                # even when the request fails.
+                if nudge_index is not None:
+                    del self.messages[nudge_index]
+                    nudge_index = None
 
             message.setdefault("role", "assistant")
 
