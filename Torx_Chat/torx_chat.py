@@ -834,7 +834,15 @@ class TorxChatApp(App):
                     if not line:
                         continue
 
-                    data = json.loads(line)
+                    try:
+                        data = json.loads(line)
+                    except json.JSONDecodeError as error:
+                        # Linha ilegível: corpo truncado ou página de erro de
+                        # um proxy. O turno precisa ser descartado inteiro.
+                        raise RuntimeError(
+                            "A resposta do Ollama foi interrompida antes do "
+                            "fim; tente novamente."
+                        ) from error
 
                     if not isinstance(data, dict):
                         raise RuntimeError(  # noqa: TRY004 - validação de resposta da API

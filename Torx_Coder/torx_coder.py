@@ -10,13 +10,13 @@ from typing import ClassVar
 from dotenv import load_dotenv
 from rich.text import Text
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Footer, Header, Input, Markdown, Static
 
 from .core import AgentCore, AgentEvent, sanitize_text
 from .tools import Tools
 from .workspace import Workspace
-
 
 # ============================================================
 # CONFIGURATION
@@ -236,7 +236,9 @@ class TorxApp(App):
     MAX_FILE_LIST_ENTRIES = 50
     STREAM_FLUSH_INTERVAL = 0.05
 
-    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
+    BINDINGS: ClassVar[
+        list[Binding | tuple[str, str] | tuple[str, str, str]]
+    ] = [
         ("ctrl+c", "quit", "Sair"),
         ("ctrl+l", "clear_chat", "Limpar"),
         ("ctrl+r", "refresh_files", "Atualizar arquivos"),
@@ -563,7 +565,11 @@ class TorxApp(App):
             self._stream_buffer = ""
             self._last_stream_flush = 0.0
 
-            if self._thinking_started:
+            # Capturado antes do reset: o separador só aparece quando houve
+            # bloco de thinking renderizado logo antes da resposta.
+            had_thinking = self._thinking_started
+
+            if had_thinking:
                 thinking_widget = self._thinking_widget
                 thinking_text = self._thinking_buffer
                 self._thinking_started = False
@@ -578,7 +584,7 @@ class TorxApp(App):
                 )
 
             prefix = Text()
-            if self._thinking_started:
+            if had_thinking:
                 prefix.append("\n────────────────────────────\n", style="dim")
             prefix.append("\nTORX > ", style="bold white")
             log.mount(Static(prefix, markup=False))
@@ -835,7 +841,7 @@ class TorxApp(App):
                 "green"
             )
 
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - erro inesperado precisa ser exibido na UI
 
             self.write_log(
                 "ERROR",

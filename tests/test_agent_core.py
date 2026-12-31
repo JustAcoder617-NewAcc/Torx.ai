@@ -22,9 +22,13 @@ def make_agent(tools=None, **kwargs):
 
 
 def mock_response(payload, status_code=200):
+    """Resposta equivalente ao stream NDJSON do /api/chat do Ollama."""
+
     response = requests.Response()
     response.status_code = status_code
-    response._content = payload.encode("utf-8") if isinstance(payload, str) else payload
+    body = payload.encode("utf-8") if isinstance(payload, str) else payload
+    response._content = body
+    response.raw = io.BytesIO(body)
     return response
 
 
@@ -68,6 +72,27 @@ def test_agent_core_attributes():
     assert agent.temperature == 0.2
     assert len(agent.messages) == 1
     assert agent.messages[0]["role"] == "system"
+    assert agent.messages[0]["content"] == AgentCore.DEFAULT_SYSTEM_PROMPT
+
+
+def test_agent_uses_the_configured_system_prompt():
+    agent = make_agent(system_prompt="  prompt do projeto  ")
+
+    assert agent.messages[0] == {
+        "role": "system",
+        "content": "  prompt do projeto  ",
+    }
+
+
+@patch.object(requests, "post")
+def test_request_model_sends_the_system_prompt_first(mock_post):
+    mock_post.return_value = _ok_response("ok")
+
+    agent = make_agent(system_prompt="prompt do projeto")
+    agent.request_model()
+
+    messages = mock_post.call_args.kwargs["json"]["messages"]
+    assert messages[0] == {"role": "system", "content": "prompt do projeto"}
 
 
 def test_tool_definitions():
@@ -111,8 +136,30 @@ def test_request_model_posts_and_returns(mock_post):
     args, kwargs = mock_post.call_args
     assert args[0] == "http://localhost:11434/api/chat"
     assert kwargs["json"]["model"] == "qwen2.5"
-    assert kwargs["json"]["stream"] is False
-    assert message == {"role": "assistant", "content": "Resposta do modelo"}
+    assert kwargs["json"]["stream"] is True
+    assert kwargs["stream"] is True
+    assert message["content"] == "Resposta do modelo"
+    assert message["tool_calls"] == []
+
+
+@patch.object(requests, "post")
+def test_request_model_joins_every_streamed_chunk(mock_post):
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": "Res"}}\n'
+        '{"message": {"role": "assistant", "content": "posta"}}\n'
+        '{"message": {"role": "assistant", "content": ""}, "done": true}\n'
+    )
+
+    events = []
+    agent = make_agent(on_event=events.append)
+    message = agent.request_model()
+
+    assert message["content"] == "Resposta"
+    assert message["done"] is True
+    deltas = [
+        event.message for event in events if event.kind == "assistant_delta"
+    ]
+    assert deltas == ["Res", "posta"]
 
 
 @patch.object(requests, "post")
@@ -128,6 +175,36 @@ def test_request_model_raises_on_http_error(mock_post):
 @patch.object(requests, "post")
 def test_request_model_raises_on_invalid_payload(mock_post):
     mock_post.return_value = mock_response('{"status": "ok"}')
+
+    agent = make_agent(max_retries=0)
+
+    with pytest.raises(RuntimeError, match="Resposta inválida"):
+        agent.request_model()
+
+
+@patch.object(requests, "post")
+def test_request_model_closes_the_stream_on_http_errors(mock_post):
+    agent = make_agent(max_retries=0)
+
+    for status_code in (503, 404):
+        response = mock_response("erro do servidor", status_code=status_code)
+
+        with patch.object(response, "close", wraps=response.close) as close:
+            mock_post.return_value = response
+
+            with pytest.raises(RuntimeError):
+                agent.request_model()
+
+        # Sem o close() a conexão do stream fica presa no pool quando a
+        # leitura do corpo de erro falha.
+        assert close.called
+
+
+@patch.object(requests, "post")
+def test_request_model_rejects_a_corrupt_stream(mock_post):
+    mock_post.return_value = mock_response(
+        '{"message": {"role": "assistant", "content": "Res"}}\n{"message": {"co'
+    )
 
     agent = make_agent(max_retries=0)
 
@@ -181,7 +258,12 @@ def test_chat_returns_answer_without_tool_calls(mock_post):
 
     assert answer == "Tudo pronto."
     assert agent.messages[-1]["role"] == "assistant"
-    assert [event.kind for event in events] == ["thinking", "final"]
+    # O texto chega em streaming antes do evento final.
+    assert [event.kind for event in events] == [
+        "thinking",
+        "assistant_delta",
+        "final",
+    ]
 
 
 @patch.object(requests, "post")
@@ -618,7 +700,12 @@ def test_explanation_is_not_nudged_into_calling_a_tool(mock_post):
     answer = agent.chat("explique app.py")
 
     assert answer == "O arquivo app.py soma dois números."
-    assert [event.kind for event in events] == ["thinking", "final"]
+    # O texto chega em streaming antes do evento final.
+    assert [event.kind for event in events] == [
+        "thinking",
+        "assistant_delta",
+        "final",
+    ]
     assert mock_post.call_count == 1
 
 

@@ -271,6 +271,29 @@ def test_request_chat_rejects_a_stream_that_ends_without_done(chat_app, monkeypa
     assert chat_app.messages == []
 
 
+def test_request_chat_reports_a_corrupt_stream(chat_app, monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            return [b'{"message": {"content": "parcial"}, "done": fal']
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(
+        torx_chat.requests,
+        "post",
+        lambda *args, **kwargs: FakeResponse(),
+    )
+
+    with pytest.raises(RuntimeError, match="interrompida"):
+        asyncio.run(chat_app._request_chat("oi"))
+
+    assert chat_app.messages == []
+
+
 def test_request_chat_closes_the_stream_on_http_error(chat_app, monkeypatch):
     class FakeResponse:
         def __init__(self):
