@@ -206,14 +206,6 @@ def test_committed_torxapp_embeds_the_launcher_commands():
     assert b"-m Torx_Coder.torx_coder" in blob
 
 
-_STALE_BINARY_REASON = (
-    "TorxApp versionado foi compilado em c61266a, antes dos fixes de Run.c "
-    "(b8ff5c4, 56296ef), e perde o código de saída do processo filho. "
-    "Reconstrua com `gcc -O2 -o TorxApp Run.c` e remova este marcador."
-)
-
-
-@pytest.mark.xfail(strict=False, reason=_STALE_BINARY_REASON)
 def test_committed_torxapp_propagates_child_exit_code(tmp_path):
     bindir, _ = _fake_python(tmp_path, exit_code=7)
     result = _run_launcher(TORXAPP_BIN, ["1"], bindir)
@@ -221,7 +213,6 @@ def test_committed_torxapp_propagates_child_exit_code(tmp_path):
     assert result.returncode == 7
 
 
-@pytest.mark.xfail(strict=False, reason=_STALE_BINARY_REASON)
 def test_committed_torxapp_reports_missing_python(tmp_path):
     empty = tmp_path / "empty-path"
     empty.mkdir()
