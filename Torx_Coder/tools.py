@@ -373,7 +373,7 @@ class Tools:
                 continue
 
             try:
-                relative = item.relative_to(self.workspace.root)
+                relative = item.relative_to(self.workspace.root).as_posix()
 
                 # Valida também arquivos sensíveis.
                 if self.workspace.is_sensitive(item):
@@ -409,15 +409,17 @@ class Tools:
             return "Erro: arquivo não encontrado."
 
         stat = target.stat()
+        relative = target.relative_to(self.workspace.root).as_posix()
+        parent = target.parent.relative_to(self.workspace.root).as_posix()
 
         return (
             f"Arquivo: {target.name}\n"
-            f"Caminho: {target.relative_to(self.workspace.root)}\n"
+            f"Caminho: {relative}\n"
             f"Extensão: {target.suffix or 'Sem extensão'}\n"
             f"Tamanho: {stat.st_size} bytes\n"
-            f"Diretório pai: {target.parent.relative_to(self.workspace.root)}"
+            f"Diretório pai: {parent}"
         )
-    
+
     # ========================================================
     # CRIAR DIRETÓRIO
     # ========================================================

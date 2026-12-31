@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from unittest.mock import patch
@@ -843,6 +844,149 @@ def test_nudge_instruction_is_removed_even_after_context_trimming(mock_post):
         for message in agent.messages
     )
 
+
+@patch.object(requests, "post")
+def test_nudge_instruction_is_removed_when_the_request_fails(mock_post):
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Vou criar o arquivo."}}'
+        ),
+        requests.ConnectionError("conexao caiu"),
+    ]
+
+    agent = make_agent(max_iterations=3, max_retries=0, retry_backoff=0)
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.chat("crie algo")
+
+    assert all(
+        AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
+        for message in agent.messages
+    )
+    assert [message["role"] for message in agent.messages] == [
+        "system",
+        "user",
+        "assistant",
+    ]
+
+
+def test_load_dotenv_accepts_a_utf8_bom(tmp_path, monkeypatch):
+    env_file = tmp_path / "bom.env"
+    env_file.write_bytes(b"\xef\xbb\xbfTORX_TEST_BOM=valor\n")
+    monkeypatch.delenv("TORX_TEST_BOM", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["TORX_TEST_BOM"] == "valor"
+        assert "\ufeffTORX_TEST_BOM" not in os.environ
+    finally:
+        os.environ.pop("TORX_TEST_BOM", None)
+
+
+def test_load_dotenv_accepts_export_prefix_and_inline_comments(
+    tmp_path, monkeypatch
+):
+    env_file = tmp_path / "shell.env"
+    env_file.write_text(
+        "export TORX_TEST_EXPORT=modelo:1b\t# tag removida\n"
+        "TORX_TEST_INLINE=Torx.ai:latest # modelo do chatbot\n"
+        "TORX_TEST_HASH=abc#123\n",
+        encoding="utf-8",
+    )
+    names = ["TORX_TEST_EXPORT", "TORX_TEST_INLINE", "TORX_TEST_HASH"]
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["TORX_TEST_EXPORT"] == "modelo:1b"
+        assert os.environ["TORX_TEST_INLINE"] == "Torx.ai:latest"
+        # "#" sem espaço antes faz parte do valor.
+        assert os.environ["TORX_TEST_HASH"] == "abc#123"
+        assert "export TORX_TEST_EXPORT" not in os.environ
+    finally:
+        for name in names:
+            os.environ.pop(name, None)
+
+
+def test_load_dotenv_ignores_an_undecodable_file(tmp_path, monkeypatch):
+    env_file = tmp_path / "utf16.env"
+    env_file.write_bytes("TORX_TEST_BROKEN=valor\n".encode("utf-16"))
+    monkeypatch.delenv("TORX_TEST_BROKEN", raising=False)
+
+    core._load_dotenv(env_file)
+
+    assert "TORX_TEST_BROKEN" not in os.environ
+
+
+def _parse_env_value(raw_line):
+    assignment = core._parse_env_line(raw_line)
+    return None if assignment is None else assignment[1]
+
+
+def test_env_parser_matches_python_dotenv_quoting():
+    dotenv_values = pytest.importorskip("dotenv").dotenv_values
+
+    samples = [
+        'KEY="valor"',
+        'KEY="valor" # comentario',
+        "KEY='valor'  # comentario",
+        "KEY=valor # comentario",
+        'KEY="valor # nao e comentario"',
+        'export KEY="valor" # c',
+        'KEY="valor"# sem espaco',
+        "KEY=abc#123",
+        'KEY=""',
+        'KEY="a=b"',
+        'KEY="v"x',
+        'KEY="unclosed',
+        'KEY="a\\"b"',
+        "KEY='a\\'b'",
+        "KEY='a\\nb'",
+        'KEY=#abc',
+        'KEY= #abc',
+    ]
+
+    for sample in samples:
+        expected = dotenv_values(stream=io.StringIO(sample + "\n")).get("KEY")
+        assert _parse_env_value(sample) == expected, sample
+
+
+def test_load_dotenv_drops_quotes_before_an_inline_comment(tmp_path, monkeypatch):
+    env_file = tmp_path / "quoted.env"
+    env_file.write_text(
+        'AGENT_MODEL="qwen2.5-coder:3b"  # modelo do agente\n'
+        "export MODEL_QUOTED='Torx.ai:latest'\t# tag fixa\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_QUOTED", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert os.environ["AGENT_MODEL"] == "qwen2.5-coder:3b"
+        assert os.environ["MODEL_QUOTED"] == "Torx.ai:latest"
+    finally:
+        os.environ.pop("AGENT_MODEL", None)
+        os.environ.pop("MODEL_QUOTED", None)
+
+
+def test_agent_model_ignores_quotes_and_trailing_comment(tmp_path, monkeypatch):
+    env_file = tmp_path / "app.env"
+    env_file.write_text(
+        'AGENT_MODEL="modelo-do-app"  # comentario\n', encoding="utf-8"
+    )
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+
+    try:
+        core._load_dotenv(env_file)
+
+        assert make_agent().model == "modelo-do-app"
+    finally:
+        os.environ.pop("AGENT_MODEL", None)
 
 # ---------------------------------------------------------------------------
 # Repetição de falhas temporárias (AGENT_MAX_RETRIES / AGENT_RETRY_BACKOFF)

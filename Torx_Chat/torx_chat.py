@@ -820,11 +820,14 @@ class TorxChatApp(App):
                 timeout=(10, 180)
             )
 
-            response.raise_for_status()
-
-            chunks = []
-
+            # close() também precisa rodar quando raise_for_status() falha;
+            # sem isso a conexão do stream fica presa no pool a cada erro HTTP.
             try:
+
+                response.raise_for_status()
+
+                chunks = []
+                completed = False
 
                 for line in response.iter_lines():
 
@@ -855,13 +858,24 @@ class TorxChatApp(App):
                         chunks.append(content)
 
                     if data.get("done", False):
+                        completed = True
                         break
+
+                # O Ollama sempre encerra o stream com "done". Sem esse
+                # marcador a conexão caiu no meio da geração: guardar o texto
+                # parcial como resposta faria a conversa seguir com um turno
+                # incompleto.
+                if not completed:
+                    raise RuntimeError(
+                        "A resposta do Ollama foi interrompida antes do fim; "
+                        "tente novamente."
+                    )
+
+                return "".join(chunks).strip()
 
             finally:
 
                 response.close()
-
-            return "".join(chunks).strip()
 
         try:
 

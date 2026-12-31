@@ -14,22 +14,136 @@ import requests
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
+_ENV_ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
+
+# Em aspas simples o python-dotenv só decodifica \\ e \'; as demais sequências
+# continuam literais.
+_ENV_SINGLE_QUOTE_ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+}
+
+
+def _split_quoted_value(value):
+    """Separa o conteúdo de um valor entre aspas do que vem depois delas.
+
+    Devolve `(conteúdo, resto)` ou `None` quando as aspas não fecham.
+    """
+
+    quote = value[0]
+    index = 1
+
+    while index < len(value):
+        char = value[index]
+
+        if char == "\\":
+            index += 2
+            continue
+
+        if char == quote:
+            return value[1:index], value[index + 1:]
+
+        index += 1
+
+    return None
+
+
+def _unescape_quoted_value(value, quote):
+    escapes = _ENV_ESCAPES if quote == '"' else _ENV_SINGLE_QUOTE_ESCAPES
+    result = []
+    index = 0
+
+    while index < len(value):
+        char = value[index]
+
+        if char == "\\" and index + 1 < len(value):
+            replacement = escapes.get(value[index + 1])
+
+            if replacement is not None:
+                result.append(replacement)
+                index += 2
+                continue
+
+        result.append(char)
+        index += 1
+
+    return "".join(result)
+
+
+def _parse_env_line(raw_line):
+    line = raw_line.strip()
+
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+
+    key, value = line.split("=", 1)
+    key = key.strip()
+
+    # O python-dotenv, que carrega o mesmo arquivo nas aplicações, aceita o
+    # prefixo "export" herdado dos arquivos escritos para o shell.
+    if key.startswith("export "):
+        key = key[len("export "):].strip()
+
+    # "#" só abre comentário quando há um espaço antes dele; logo, um "#" que
+    # já é o primeiro caractere depois do "=" é literal (`K=#x`) ou abre um
+    # comentário que esvazia o valor (`K= #x`).
+    starts_with_comment = value[:1].isspace() and value.lstrip().startswith("#")
+
+    value = value.strip()
+
+    if starts_with_comment:
+        return key, ""
+
+    if value[:1] in ("'", '"'):
+        quoted = _split_quoted_value(value)
+
+        if quoted is None:
+            return None
+
+        inner, remainder = quoted
+        remainder = remainder.strip()
+
+        # Depois das aspas só pode vir o fim da linha ou um comentário; o
+        # python-dotenv descarta a linha quando há qualquer outro texto.
+        if remainder and not remainder.startswith("#"):
+            return None
+
+        return key, _unescape_quoted_value(inner, value[0])
+
+    # Comentário inline: só vale precedido de espaço, como no python-dotenv.
+    for marker in (" #", "\t#"):
+        index = value.find(marker)
+        if index != -1:
+            value = value[:index].rstrip()
+
+    return key, value
+
+
 def _load_dotenv(dotenv_path=None):
     path = ENV_PATH if dotenv_path is None else Path(dotenv_path)
 
     try:
-        with open(path, encoding="utf-8") as env_file:
+        # utf-8-sig: editores do Windows gravam .env com BOM e, sem removê-lo,
+        # a primeira chave viraria "\ufeffLLM_MODEL" e seria ignorada.
+        with open(path, encoding="utf-8-sig") as env_file:
             for raw_line in env_file:
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
+                assignment = _parse_env_line(raw_line)
+
+                if assignment is None:
                     continue
-                key, value = line.split("=", 1)
-                key = key.strip()
-                value = value.strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-                    value = value[1:-1]
-                os.environ.setdefault(key, value)
-    except OSError:
+
+                key, value = assignment
+
+                if key:
+                    os.environ.setdefault(key, value)
+    except (OSError, UnicodeDecodeError):
         pass
 
 
@@ -1148,15 +1262,17 @@ COMUNICAÇÃO E LIMITES
 
             self.apply_context_budget()
 
-            message = self.request_model()
-
-            # Temporary instruction: the model already received it in the
-            # request above. Keeping it in the history would ask for tool
-            # execution again in later, unrelated turns. It is located by
-            # identity because the context budget can shift message indexes.
-            if nudge_message is not None:
-                self._discard_message(nudge_message)
-                nudge_message = None
+            try:
+                message = self.request_model()
+            finally:
+                # Temporary instruction: the model already received it in the
+                # request above. Keeping it in the history would ask for tool
+                # execution again in later, unrelated turns — so it is removed
+                # even when the request fails. It is located by identity
+                # because the context budget can shift message indexes.
+                if nudge_message is not None:
+                    self._discard_message(nudge_message)
+                    nudge_message = None
 
             message.setdefault("role", "assistant")
 

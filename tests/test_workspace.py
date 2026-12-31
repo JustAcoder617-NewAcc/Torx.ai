@@ -373,3 +373,34 @@ def test_count_lines_counts_total_and_empty_lines(ws):
     assert "Total de linhas: 3" in report
     assert "Linhas não vazias: 2" in report
     assert "Linhas vazias: 1" in report
+
+
+def test_compare_files_reports_a_trailing_newline_difference(ws):
+    ws.write("a.py", "x = 1\n")
+    ws.write("b.py", "x = 1")
+
+    diff = ws.compare_files("a.py", "b.py")
+
+    assert diff
+    assert "-x = 1" in diff
+    assert "+x = 1" in diff
+
+
+def test_compare_files_reports_crlf_against_lf(ws):
+    (ws.root / "windows.py").write_bytes(b"x = 1\r\ny = 2\r\n")
+    (ws.root / "unix.py").write_bytes(b"x = 1\ny = 2\n")
+
+    diff = ws.compare_files("windows.py", "unix.py")
+
+    assert diff
+    assert "\r\n" in diff
+
+
+def test_list_files_emits_paths_that_can_be_read_back(ws):
+    ws.write("sub/b.py", "x = 1\n")
+
+    files = ws.list_files()
+
+    assert "sub/b.py" in files
+    assert all("\\" not in name for name in files)
+    assert ws.read(files[files.index("sub/b.py")]) == "x = 1\n"
