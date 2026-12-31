@@ -71,7 +71,7 @@ Duas proteções do loop mantêm a tarefa viva sem consumir todas as iterações
 - **Falhas temporárias do modelo** (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou corpo truncado) são repetidas até `AGENT_MAX_RETRIES` vezes com espera crescente (`AGENT_RETRY_BACKOFF`). Erros definitivos, como `404` de modelo inexistente, falham imediatamente.
 - **Chamadas idênticas de ferramenta** repetidas sem progresso não são executadas de novo: o modelo recebe um erro explicando a repetição e pedindo outra estratégia. Se ele insistir, a tarefa é interrompida com uma mensagem clara.
 
-Há ainda uma correção pontual de comportamento: se a resposta do modelo anunciar uma ação (`vou criar`, `vou editar`, `vou verificar`, entre outras) sem chamar nenhuma ferramenta, o agente envia uma instrução temporária pedindo a execução direta. Isso acontece no máximo uma vez por tarefa e a instrução não permanece no histórico.
+As requisições ao modelo são feitas em streaming (`POST /api/chat` com `stream: true`). Quando o modelo devolve raciocínio (`thinking`, `reasoning` ou `reasoning_content`), ele aparece na interface em tempo real sob o cabeçalho `🧠 TORX THINKING`, antes da resposta final.
 
 | Comando | Ação |
 |---|---|
@@ -103,7 +103,8 @@ Atualmente, o Torx utiliza:
 |---|---|
 | Ollama | Execução local dos modelos de IA |
 | Qwen2.5 | Modelo de linguagem do chatbot (`qwen2.5:3b`) |
-| Qwen2.5-Coder | Modelo de linguagem do agente (`qwen2.5-coder:3b`) |
+| LFM3 | Modelo base do agente no Modelfile `Torx_Coder_Configs` (`lfm3`), usado por `Torx-Coder:latest` |
+| Qwen2.5-Coder | Modelo padrão do agente nas interfaces quando `AGENT_MODEL` não é definido (`qwen2.5-coder:3b`) |
 | Modelfile | Personalidade e parâmetros padrão dos modelos criados no Ollama |
 | Python 3 + Textual/Rich | Interface de terminal do Torx-Chat e do Torx-Code |
 | python-dotenv | Leitura das configurações do arquivo `.env` |
@@ -125,8 +126,9 @@ https://ollama.com/download
 ```bash
 ollama pull qwen2.5:3b
 ollama pull qwen2.5-coder:3b
+ollama pull lfm3
 ```
-O `qwen2.5:3b` é a base do chatbot e o `qwen2.5-coder:3b` é a base do agente Torx-Code.
+O `qwen2.5:3b` é a base do chatbot e o `lfm3` é a base do Modelfile do agente (`Torx_Coder_Configs`), usada para criar o `Torx-Coder:latest` no passo 5. O `qwen2.5-coder:3b` é o modelo padrão das interfaces do Torx-Code, usado quando `AGENT_MODEL` não é definido.
 
 ### 3. Clone o repositório
 
@@ -200,7 +202,7 @@ O arquivo `.env.example` versionado no repositório lista todas as variáveis co
 | `CHATBOT_NAME` | Torx-Chat | `Torx AI` | Nome exibido na interface e nas respostas. |
 | `AGENT_SYSTEM_PROMPT_CHATBOT` | Torx-Chat | — | System prompt do chatbot, enviado em todas as requisições. Obrigatória. |
 | `AGENT_SYSTEM_PROMPT_CHABOT` | Torx-Chat | — | Grafia legada aceita como fallback quando `AGENT_SYSTEM_PROMPT_CHATBOT` não existe. |
-| `AGENT_SYSTEM_PROMPT` | Torx-Code | prompt interno do agente | Quando ausente, o agente usa o system prompt padrão definido em `Torx_Coder/core.py`. |
+| `AGENT_SYSTEM_PROMPT` | Torx-Code | — | Lida pela aplicação e repassada ao `AgentCore`, mas o loop atual do agente não envia mensagem de sistema: o prompt que vale é o `SYSTEM` do Modelfile do modelo em uso. |
 | `TEMPERATURE` | Torx-Chat / Torx-Code | `0.7` / `0.2` | A mesma variável vale para as duas aplicações; os valores acima são os padrões usados quando ela não existe. Precisa estar entre 0 e 2. |
 | `MAX_TOKENS` | Torx-Chat | `2048` | Enviado como `num_predict`; precisa ser positivo. |
 | `MAX_ITERATIONS` | Torx-Code | `10` | Número máximo de iterações do loop do agente; precisa ser positivo. |
@@ -209,7 +211,7 @@ O arquivo `.env.example` versionado no repositório lista todas as variáveis co
 | `AGENT_MAX_RETRIES` | Torx-Code | `2` | Quantas vezes uma requisição ao modelo é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
 | `AGENT_RETRY_BACKOFF` | Torx-Code | `1.0` | Espera em segundos antes da primeira retentativa; dobra a cada tentativa seguinte (`1.0`, `2.0`, ...). `0` desativa a espera, útil em testes; precisa ser numérico e não negativo. |
 
-> O system prompt e os parâmetros enviados pelas aplicações vêm do `.env`. O `SYSTEM` e os `PARAMETER` do Modelfile valem apenas quando o modelo é executado diretamente com `ollama run`.
+> No Torx-Chat o system prompt vem do `.env` e é enviado em todas as requisições. No Torx-Code o loop não envia mensagem de sistema, então o `SYSTEM` do Modelfile do modelo em uso vale também nas interfaces. Os `PARAMETER` do Modelfile valem como padrão do modelo e só são sobrescritos pelas `options` enviadas na requisição.
 
 ### 7. Execute o Torx
 
