@@ -270,3 +270,31 @@ def test_request_chat_rejects_a_stream_that_ends_without_done(chat_app, monkeypa
     # O turno incompleto não pode virar histórico da conversa.
     assert chat_app.messages == []
 
+
+def test_request_chat_closes_the_stream_on_http_error(chat_app, monkeypatch):
+    class FakeResponse:
+        def __init__(self):
+            self.closed = False
+
+        def raise_for_status(self):
+            raise requests.exceptions.HTTPError("404 Client Error")
+
+        def iter_lines(self):
+            return []
+
+        def close(self):
+            self.closed = True
+
+    fake_response = FakeResponse()
+    monkeypatch.setattr(
+        torx_chat.requests,
+        "post",
+        lambda *args, **kwargs: fake_response,
+    )
+
+    with pytest.raises(requests.exceptions.HTTPError):
+        asyncio.run(chat_app._request_chat("oi"))
+
+    # Sem close() a conexão do stream fica presa no pool a cada erro HTTP.
+    assert fake_response.closed
+
