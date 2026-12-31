@@ -1,10 +1,20 @@
 # Torx.ai — CTO Backlog
 
-Last updated: 2026-12-31 (run 3)
+Last updated: 2026-12-31 (run 4)
 
 Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P0
+
+- (done) Seis workflows falhavam no `main` e cada um tinha uma causa real, reproduzida
+  a partir do log do job: Build & Package Validation (não havia `pyproject.toml`),
+  Dead Code Detection (vulture recebia um diretório de Modelfiles e um binário ELF e
+  abortava), Documentation Quality Check (`markdownlint-cli2` instalado via pip, pacote
+  que só existe no npm), GitHub Actions Workflow Linter (yamllint `truthy` em `on:`,
+  arquivos começando com linha em branco e `fail_on_error` obsoleto no actionlint),
+  Mutation Testing (`--paths-to-mutate` removido no mutmut 3) e Semgrep (43 tags móveis
+  em `uses:`, `cooldown` ausente no dependabot e um `scanf` em `Run.c`). Nenhum workflow
+  foi desativado, nenhum teste removido e nenhum limite foi baixado.
 
 - (done) `Tools` chamava métodos que não existiam em `Workspace`. As ferramentas
   `create_directory`, `rename_file`, `copy_file`, `move_file`, `read_lines`,
@@ -60,6 +70,14 @@ Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P2
 
+- Mutation score em 44% (830 de 1884 mutantes mortos). A maioria dos sobreviventes está
+  em ramos de `core.py` (dotenv, mensagens de erro) que nenhum teste verifica. Antes de
+  fixar um piso, ampliar a seleção de testes do mutmut além de `tests/test_agent_core.py`.
+- Manter os SHAs fixados em `uses:` atualizados junto com o comentário `# vN`; o
+  dependabot propõe a atualização com cooldown de 7 dias.
+- Padronizar `actions/checkout` e `actions/setup-python` em uma única major em todos
+  os workflows: hoje há uma mistura pré-existente de v6 e v7 (preservada ao fixar os
+  SHAs, para não misturar mudança de versão com mudança de segurança).
 - Raise coverage further in `Torx_Coder/tools.py` (90%) and `Torx_Coder/torx_coder.py`
   (74%); total is 91% (`pytest --cov=.`). Target: exercise file operations and
   command-result formatting paths.
@@ -68,11 +86,13 @@ Priority legend: P0 (critical) → P3 (nice to have).
   `Torx_Coder/workspace.py` and `torx_coder.py` is ~755 lines.
 - (done) `ruff==0.17.8` e `mypy==2.5.0` fixados nos workflows de CI.
 - (done) A workflow `Coverage` agora falha abaixo de 85% (`--cov-fail-under=85`).
-- Alinhar o orçamento de contexto do agente com o `num_ctx` do Ollama. O padrão de
-  `AGENT_MAX_CONTEXT_CHARS` (60000 caracteres, ~15k tokens) é maior que o `num_ctx`
-  configurado nos Modelfiles (2048 e 4096), então o Ollama trunca o prompt em silêncio
-  antes do orçamento do agente agir. Adicionar um `AGENT_NUM_CTX` enviado em `options` e
-  derivar o orçamento dele.
+- (done) Alinhar o orçamento de contexto do agente com o `num_ctx` do Ollama:
+  `AGENT_NUM_CTX` (padrão 4096) agora vai em `options` de toda requisição e o orçamento
+  padrão é derivado dele (`num_ctx × 3 caracteres/token × 75%` = 9216).
+- Enviar `num_ctx` também no cliente de streaming do Torx-Chat (`torx_chat.py`), que hoje
+  não informa janela nenhuma.
+- Adicionar `AGENT_MAX_TOKENS` (`num_predict`) ao agente: sem limite, uma geração
+  descontrolada pode consumir toda a janela antes de o histórico ser compactado.
 
 ## P3
 
@@ -83,9 +103,10 @@ Priority legend: P0 (critical) → P3 (nice to have).
 ## Known repo observations
 
 - `TorxApp` (repo root) is a prebuilt ELF launcher, not source.
-- `Run.c` is a small C launcher; `TorxApp` is its compiled artifact. The
-  committed binary matches a clean `gcc -O2 -Wall -Wextra -o TorxApp Run.c`
-  build byte for byte and `tests/test_integration.py` fails if it drifts from
-  the source again. Rebuild it after every change to `Run.c`.
+- `Run.c` is a small C launcher; `TorxApp` is its compiled artifact and was rebuilt in
+  run 4, so the two are in sync. The committed binary matches a clean
+  `gcc -O2 -Wall -Wextra -o TorxApp Run.c` build byte for byte and
+  `tests/test_integration.py` fails if it drifts from the source again. Rebuild it after
+  every change to `Run.c`.
 - The CTO docs directory is excluded by `rebase.sh` sparse-checkout; the files remain
   in git history and on the remote.

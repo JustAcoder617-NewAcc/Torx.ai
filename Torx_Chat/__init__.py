@@ -1,0 +1,1 @@
+# noqa: N999 - nome do pacote mantido para compatibilidade com imports existentes

@@ -32,6 +32,10 @@ class Workspace:
     MAX_READ_SIZE = 5 * 1024 * 1024
     MAX_WRITE_SIZE = 5 * 1024 * 1024
     MAX_LIST_FILES = 5000
+    MAX_EDIT_HINT_SCAN = 200_000
+    MAX_EDIT_HINT_PATTERN = 4000
+    MAX_EDIT_HINT_CHARS = 400
+    MIN_EDIT_HINT_MATCH = 8
 
     def __init__(self, root=None):
         if root is None:
@@ -175,6 +179,45 @@ class Workspace:
 
         return f"Arquivo salvo: {path}"
 
+    def _closest_snippet_hint(self, content, old_string):
+        """Sugere o trecho do arquivo mais parecido com `old_string`.
+
+        Um `old_string` copiado com espaços ou caracteres ligeiramente errados
+        faz o modelo repetir a mesma edição falha. Devolver o trecho real
+        próximo dá ao agente o contexto necessário para se corrigir.
+        """
+
+        if (
+            len(content) > self.MAX_EDIT_HINT_SCAN
+            or len(old_string) > self.MAX_EDIT_HINT_PATTERN
+            or not old_string.strip()
+        ):
+            return ""
+
+        matcher = difflib.SequenceMatcher(None, content, old_string, autojunk=False)
+        match = matcher.find_longest_match(0, len(content), 0, len(old_string))
+
+        if match.size < self.MIN_EDIT_HINT_MATCH:
+            return ""
+
+        start = content.rfind("\n", 0, match.a) + 1
+        end = content.find("\n", match.a + match.size)
+
+        if end == -1:
+            end = len(content)
+
+        snippet = content[start:end]
+
+        if len(snippet) > self.MAX_EDIT_HINT_CHARS:
+            snippet = snippet[: self.MAX_EDIT_HINT_CHARS] + "..."
+
+        line_number = content.count("\n", 0, start) + 1
+
+        return (
+            "\nTrecho mais próximo no arquivo (linha "
+            f"{line_number}):\n{snippet}"
+        )
+
     def edit(self, path, old_string, new_string, replace_all=False):
 
         if not isinstance(old_string, str) or not old_string:
@@ -201,7 +244,10 @@ class Workspace:
         occurrences = content.count(old_string)
 
         if occurrences == 0:
-            raise ValueError("Trecho não encontrado no arquivo.")
+            raise ValueError(
+                "Trecho não encontrado no arquivo."
+                + self._closest_snippet_hint(content, old_string)
+            )
 
         if occurrences > 1 and not replace_all:
             raise ValueError(

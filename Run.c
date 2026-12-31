@@ -53,10 +53,12 @@ int main(int argc, char* argv[]) {
     printf("> ");
     fflush(stdout);
 
-    if (scanf("%15s", choice) != 1) {
+    if (fgets(choice, (int)sizeof choice, stdin) == NULL) {
         fprintf(stderr, "Opção inválida.\n");
         return 1;
     }
+
+    choice[strcspn(choice, "\r\n")] = '\0';
 
     return run_choice(choice);
 }

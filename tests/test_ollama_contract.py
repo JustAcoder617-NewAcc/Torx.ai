@@ -36,6 +36,7 @@ CONFIG_VARS = [
     "MAX_TOKENS",
     "MAX_ITERATIONS",
     "AGENT_MAX_CONTEXT_CHARS",
+    "AGENT_NUM_CTX",
     "CHAT_MAX_CONTEXT_CHARS",
     "AGENT_MAX_RETRIES",
     "AGENT_RETRY_BACKOFF",
@@ -120,7 +121,7 @@ class StubOllama:
         self._thread.start()
         return self
 
-    def __exit__(self, *exc_info):
+    def __exit__(self, *_exc_info):
         self.server.shutdown()
         self.server.server_close()
 
@@ -311,7 +312,10 @@ def test_coder_runs_the_tool_loop_over_http(tmp_path, monkeypatch):
     first_payload = requests[0]["payload"]
     assert first_payload["stream"] is True
     assert first_payload["model"] == agent.model
-    assert first_payload["options"] == {"temperature": 0.2}
+    assert first_payload["options"] == {
+        "temperature": 0.2,
+        "num_ctx": AgentCore.NUM_CTX,
+    }
     assert len(first_payload["tools"]) == len(agent.tool_definitions)
 
     second_messages = requests[1]["payload"]["messages"]

@@ -229,7 +229,7 @@ def test_request_chat_trims_the_history_before_sending(chat_app, monkeypatch):
 
     sent = {}
 
-    def fake_post(url, json=None, **kwargs):
+    def fake_post(_url, json=None, **kwargs):
         sent["messages"] = json["messages"]
         return FakeResponse()
 

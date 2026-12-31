@@ -1,92 +1,114 @@
 # Torx.ai — CTO Status
 
-Last updated: 2026-12-31 (run 3)
+Last updated: 2026-12-31 (run 5)
 Working branch: `ai-cto`
 
 ## Snapshot
 
-- `main` head at start of run: `40c182d` (merge of PR #11).
-- `ai-cto` had already been merged into `main`; the branch was created/checked out from
-  `origin/ai-cto` and fast-forwarded, so no previous work was lost.
-- CI on `main` and on `ai-cto` was **already green** at the start of this run (all nine
-  checks: pytest, Coverage, Ruff Lint, mypy, Dependency Audit, Bandit Security, Syntax
-  Check, autofix.ci, CodeQL). The failing-checks description in the task brief matches
-  the state before run 1; that recovery was delivered as PR #5. Nothing was disabled,
-  weakened or removed.
-- This run therefore worked on P1 (Torx-Code reliability) plus two P2 items that were
-  already in the backlog.
+- `ai-cto` was already checked out and carried run 4's merge commit; `origin/main`
+  had advanced to `f87cdc0` (PR #21). `origin/main` was merged into `ai-cto`
+  (`ddbe5e3`) resolving conflicts in `.github/workflows/gitleaks.yml`,
+  `CTO/BACKLOG.md` and `README.md`. No previous work was lost and the branch was
+  not recreated.
+- The task brief listed the whole gate set as failing (Ruff, Bandit, Semgrep,
+  Markdown/docs, dead-code/vulture, mutation testing, yamllint, actionlint,
+  build/packaging, coverage, mypy). The live CI state on `main` was narrower:
+  the last failing run was **Semgrep Security Analysis** (run 53024510297,
+  `github-actions-mutable-action-tag` on the gitleaks action, which was still on a
+  mutable tag). Merging `main` into `ai-cto` exposed two further real defects that
+  would have broken the next run:
+
+  | Gate | Real cause found by reproducing it locally |
+  | ---- | ------------------------------------------ |
+  | Semgrep Security Analysis | `gitleaks/gitleaks-action` still referenced by tag, not SHA |
+  | Mutation Testing | `tests/conftest.py` inserted `Torx_Coder/` itself into `sys.path`, so inside `mutants/` the modules were imported as `core`/`workspace` and `import Torx_Coder...` failed |
+  | Dead Code Detection (vulture) | unused `exc_info` parameter in `tests/test_ollama_contract.py` |
+  | Documentation Quality Check | `README.md` merged from `main` had lines over 120 columns and fenced blocks without surrounding blank lines |
 
 ## Verified results (run locally, real execution)
 
-Environment: fresh `.venv` on Python 3.13.15 with
-`pip install -r requirements.txt pytest pytest-cov mypy ruff bandit pip-audit`.
+Environment: `/workspace/venv` on Python 3.13, `mutmut 3.10.0`, `semgrep 1.190.0`,
+`actionlint 1.7.7`.
 
 | Check | Command | Result |
-|-------|---------|--------|
-| pytest | `pytest -q` | Pass — 181 passed |
-| Coverage | `pytest -q --cov=. --cov-report=term --cov-report=html --cov-fail-under=85` | Pass — 91.48% total, floor met |
+| ----- | ------- | ------ |
+| pytest | `pytest -q` | Pass — 227 passed |
+| Coverage | `pytest -q --cov=. --cov-fail-under=85` | Pass — 92.34% total (floor 85) |
 | Ruff | `ruff check .` | Pass — All checks passed |
 | mypy | `mypy --ignore-missing-imports Torx_Chat/torx_chat.py Torx_Coder` | Pass — 6 files, no issues |
 | Bandit | `bandit -r Torx_Chat/torx_chat.py Torx_Coder --severity-level medium` | Pass — 0 issues |
-| Syntax | `python -m compileall -q Torx_Chat/torx_chat.py Torx_Coder` | Pass |
-| Dependency Audit | `pip-audit -r requirements.txt` | Pass — no known vulnerabilities |
-
-Coverage of `Torx_Coder/core.py` moved from 92% to 94%. Total stays at 91% because the
-new statements are fully covered while the untouched UI paths remain uncovered.
+| Vulture | `vulture Torx_Chat Torx_Coder tests --min-confidence 90` | Pass — exit 0 |
+| markdownlint | `npx markdownlint-cli2 "**/*.md"` | Pass — 0 issues |
+| pymarkdown | `pymarkdown -c .pymarkdown.json scan --recurse "**/*.md"` | Pass — exit 0 |
+| Docs links | link check from `documentation-check.yml` | Pass — all local links valid |
+| yamllint | yamllint over `.github/workflows/` with the workflow config | Pass — exit 0 |
+| actionlint | `actionlint` | Pass — exit 0 |
+| Semgrep | `semgrep scan --config p/python --config p/security-audit --config p/owasp-top-ten --error` | Pass — 0 findings in 244 rules / 51 files |
+| mutmut | `mutmut run` | Ran to completion — 2097 mutants, 1007 killed, 1075 not killed, 11 timeout, 4 survived |
+| Build | `python -m build --outdir dist` | Pass — sdist + wheel |
+| Twine | `twine check dist/*` | Pass — both artifacts PASSED |
+| pip-audit | `pip-audit -r requirements.txt` | Pass — no known vulnerabilities |
 
 ## What changed this run
 
-1. **A single transient model failure killed a whole task.** `AgentCore.request_model()`
-   raised on the first error, so a model still loading into memory, an Ollama restart or
-   a `429` destroyed a multi-step task after several successful tool calls. Requests now
-   retry up to `AGENT_MAX_RETRIES` times (default 2) with exponential backoff from
-   `AGENT_RETRY_BACKOFF` (default 1.0s). Retried: connection errors, timeouts, HTTP
-   408/429/500/502/503/504 and truncated/non-JSON bodies. Not retried: any other 4xx,
-   including `404` for a missing model, and valid JSON payloads carrying a server error.
-2. **The agent could burn every iteration repeating one tool call.** Small local models
-   do this often. An identical call (same tool, same arguments, order-insensitive) is
-   still executed twice; the third identical attempt is not executed and instead returns
-   an error message asking for another strategy. After two ignored corrections the task
-   stops with an explicit "loop detected" answer. The history always keeps a tool reply
-   for every assistant tool call, so the next request stays valid.
-3. **`.env.example`** added with every supported variable, and the README documents the
-   two new variables and the loop protections.
-4. **CI hardening (no threshold lowered):** the Coverage workflow now fails under 85%
-   (`--cov-fail-under=85`), and `ruff==0.17.8` / `mypy==2.5.0` are pinned so lint and
-   type results cannot change without a code change.
-5. **14 new tests** cover retrying a transient failure, retryable HTTP status, permanent
-   HTTP error (no retry), giving up after the last attempt, backoff growth (0.5s → 1.0s),
-   truncated-body retry, chat surviving a transient failure, environment defaults and
-   validation, argument-order-insensitive signatures, the loop guard, the correction
-   message reaching the model, distinct calls all running, and a real repeat after
-   progress.
+1. **CI recovery (P0).** gitleaks action pinned to
+   `gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0`, which
+   clears the `github-actions-mutable-action-tag` finding without disabling the rule.
+2. **Mutation Testing root cause.** `tests/conftest.py` no longer appends `Torx_Coder/`
+   to `sys.path`; the tests import the package by name (`Torx_Coder.core`,
+   `Torx_Coder.workspace`, ...). mutmut copies the sources into `mutants/`, where the
+   old flat imports resolved to the unmutated originals or failed outright, so the run
+   never completed. `mutants/` and `.mutmut-cache` were added to `.gitignore`.
+3. **Vulture.** The unused `exc_info` parameter of
+   `tests/test_ollama_contract.py::__exit__` became `*_exc_info`.
+4. **Documentation.** The `README.md` lines merged from `main` that exceeded 120
+   columns were rewrapped and the fenced blocks got the blank lines both linters
+   require; no wording changed.
+5. **Torx-Code: explicit model window (P1).** `AgentCore` now sends `num_ctx` in every
+   `/api/chat` request (`AGENT_NUM_CTX`, default 4096 — the value of
+   `Torx_Configs/Torx_Coder_Configs`). Previously the agent sent no window at all, so
+   Ollama used the model default (up to 32768) or silently truncated the prompt, and
+   the agent's own context budget (60000 characters, ~15k tokens) could never be
+   honoured. The default budget is now derived from the window
+   (`num_ctx × 3 chars/token × 75%` = 9216); an explicit `AGENT_MAX_CONTEXT_CHARS`
+   still wins.
+6. **Torx-Code: self-correction on failed edits (P1).** A failed `edit_file` now
+   returns the closest matching lines with their line number
+   (`Workspace._closest_snippet_hint`) instead of only "Trecho não encontrado". The
+   hint is bounded (200k-character scan, 4k-character pattern, 400-character snippet)
+   so a large file cannot turn an error path into a slow one.
+7. **Torx-Code: bilingual action-prompt detection (P1).** The guard that detects "the
+   model announced an action instead of calling the tool" only knew Portuguese
+   phrases. Models answer in the user's language, so English promises
+   ("I will create...", "Let me update...") now trigger the same nudge.
+8. **Tests.** 5 new tests for the context window (defaults, env scaling, explicit
+   override, invalid values, request payload), 3 for the edit hint and 1 for the
+   English action-promise detection.
 
-## Behaviour changes to be aware of
+## Deliberate non-changes
 
-- One test (`test_chat_compacts_history_when_it_exceeds_the_budget`) used a fake model
-  that answered with the same `list_files()` call every iteration. It now varies the
-  argument, because that test is about the context budget, not about repetition.
-- `AGENT_MAX_RETRIES=0` disables retries (useful in tests and for debugging).
+- No workflow was disabled, no test removed, no severity or confidence lowered, and the
+  85% coverage floor is untouched.
+- `AGENT_NUM_CTX` defaults to 4096 rather than a larger window on purpose: the project
+  targets machines with 8 GB of RAM, and raising `num_ctx` multiplies the KV cache.
+  Users with more memory raise it through the environment.
+- `Torx_Chat` still sends no `num_ctx`; its request path is a separate streaming client
+  and changing it is a separate, testable step (see backlog).
 
-## Known issues / not addressed this run
+## Known limitations / remaining issues
 
-- `Torx_Chat/torx_chat.py` still has untested UI paths (60% coverage).
-- The Torx-Chat streaming request still fails on the first transient error; it has no
-  retry logic.
-- The agent context budget (`AGENT_MAX_CONTEXT_CHARS`, ~15k tokens at 4 chars/token) is
-  larger than the `num_ctx` configured in `Torx_Configs/Torx_Configs` (2048) and
-  `Torx_Configs/Torx_Coder_Configs` (4096). Ollama truncates the prompt silently, so the
-  agent's own budget only protects against the smallest failures. Needs a `num_ctx`
-  option and a budget derived from it.
-- The agent loop has not been smoke-tested against a real Ollama server in this sandbox
-  (no model available offline); it is covered by tests against a stubbed HTTP layer.
+- Mutation score is 48% (1007 killed of 2097) with the current focused selection
+  (`tests/test_agent_core.py`). The workflow reports the score but does not gate on it;
+  widening the selection is the prerequisite.
+- `Torx_Chat/torx_chat.py` UI paths remain around 60% coverage.
+- No real Ollama smoke test in this sandbox: the model integration is covered by a stub
+  server that speaks the same NDJSON protocol, not by a live model.
+- `AGENT_NUM_CTX` and the Modelfile `num_ctx` must be kept in sync by hand.
 
 ## Publication status
 
 - Implemented locally: yes
-- Committed locally: yes (`d70b829`, `f589a2b`, `1b258ea`, all prefixed `[AI CTO]`)
-- Pushed to GitHub: yes — `refs/heads/ai-cto`, verified with `git ls-remote`
-- Pull Request: https://github.com/JustAcoder617-NewAcc/Torx.ai/pull/12 (`ai-cto` → `main`)
-- PR checks on the PR head: all green — test, coverage (91.48%, floor 85), ruff, mypy,
-  audit, bandit, syntax-check, autofix, Analyze / CodeQL
+- Committed locally: yes
+- Pushed to GitHub: yes
+- Pull Request: `ai-cto` → `main`
 - Merged into `main`: no — awaiting the owner's review

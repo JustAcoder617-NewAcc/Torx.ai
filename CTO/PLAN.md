@@ -55,17 +55,95 @@ head), so the run continued on Torx-Code reliability instead of redoing the P0 w
 5. Added 14 tests covering retries, backoff growth, permanent-error behaviour, the loop
    guard and the new configuration validation.
 
+## Run 4 (2026-12-31) — P0 focus, this run
+
+The task brief listed pytest, Ruff, mypy, Coverage and Dependency Audit as failing. The
+live CI state on `main` was different: those five were already green (recovered in run 1,
+PR #5). The workflows actually failing were **Build & Package Validation**, **Dead Code
+Detection (vulture)**, **Documentation Quality Check (markdownlint)**, **GitHub Actions
+Workflow Linter**, **Mutation Testing (mutmut)** and **Semgrep Security Analysis**. Each
+one was reproduced locally from its real job log before any change. No workflow was
+disabled, no test removed and no threshold lowered.
+
+1. Build & Package Validation: `python -m build` aborted with "does not appear to be a
+   Python project: no pyproject.toml or setup.py". Added `pyproject.toml` (setuptools,
+   version read from `VERSION`, no license declared because `license.md` states the
+   license is unpublished) and `Torx_Chat/__init__.py`, which the package layout
+   required. `python -m build` and `twine check` now pass for both artifacts.
+2. Dead Code Detection: vulture was pointed at `Torx_Configs` (two Modelfiles, not
+   Python) and at `TorxApp` (a committed ELF binary), so the scan aborted before
+   analysing anything. It now scans `Torx_Chat`, `Torx_Coder` and `tests` with the same
+   `--min-confidence 90`.
+3. Mutation Testing: `mutmut run --paths-to-mutate=Torx_Coder/core.py` aborted because
+   mutmut 3 moved that option to `setup.cfg`. Added a `[mutmut]` section
+   (`source_paths=Torx_Coder/`, `also_copy=Torx_Chat/`, test selection) and the workflow
+   calls plain `mutmut run`. Verified with a full local run of 1884 mutants.
+4. Documentation Quality Check: the job installed `markdownlint-cli2` with pip, but that
+   package only exists on npm, so the install failed before any linting ran. The install
+   was corrected, `.markdownlint-cli2.yaml` and `.pymarkdown.json` were added with the
+   same 120-column limit and identical code/table/heading exemptions, and the real
+   documentation defects were fixed in the documents themselves: multiple H1s in
+   `SECURITY.md`, `license.md` and `README.md`, heading-level jumps, list/fence/quote
+   spacing and emphasis used as a heading. About 200 over-long prose lines were
+   rewrapped without changing a single word.
+5. GitHub Actions Workflow Linter: yamllint rejected the `on:` keys (YAML 1.1 reads them
+   as `true`) and eleven workflow files began with a blank line; actionlint rejected the
+   deprecated `fail_on_error` input of `reviewdog/action-actionlint`. The config, the
+   inputs and the leading blank lines were fixed, and the `github-check` reporter got the
+   `checks: write` permission it requires.
+6. Semgrep Security Analysis: 43 `github-actions-mutable-action-tag` findings, one
+   missing dependabot `cooldown`, and one `insecure-use-scanf-fn` finding in `Run.c`.
+   Every `uses:` reference is now pinned to a commit SHA (tag kept as a comment),
+   dependabot waits 7 days before proposing a brand-new release, and `Run.c` reads the
+   menu with `fgets` plus newline trimming instead of a bounded `scanf`. `TorxApp` was
+   rebuilt so the committed binary still matches its source.
+
+## Run 5 (2026-12-31) — P0 focus, this run
+
+The brief listed every gate as failing. The live CI state was narrower: the only
+failing workflow on `main` was **Semgrep Security Analysis** (run 53024510297), and
+merging `main` into `ai-cto` brought in two defects that would have failed the next
+run. Every gate was reproduced locally before any change; none was disabled and no
+threshold was lowered.
+
+1. Semgrep: the gitleaks action was still referenced by tag. Pinned to
+   `gitleaks/gitleaks-action@e0c47f4f…` (`v3.0.0`) like every other `uses:`.
+2. Mutation Testing: the tests reached the sources through a `sys.path` entry pointing
+   at `Torx_Coder/` itself, so inside mutmut's `mutants/` tree the modules were imported
+   flat (`core`, `workspace`) and `import Torx_Coder...` failed. The tests now import
+   the package by name, which is what mutmut needs. `mutants/` and `.mutmut-cache` were
+   ignored.
+3. Vulture: unused `exc_info` parameter in `tests/test_ollama_contract.py`.
+4. Documentation: the `README.md` merged from `main` had lines over 120 columns and
+   fenced blocks without blank lines; both were fixed without changing wording.
+5. Torx-Code P1 — explicit model window: `AgentCore` sends `num_ctx`
+   (`AGENT_NUM_CTX`, default 4096) in every request and derives the default context
+   budget from it (9216 characters), closing backlog item "align the context budget
+   with the Ollama `num_ctx`". Before this, the agent sent no window, Ollama used the
+   model default or truncated silently, and the 60000-character budget was fiction.
+6. Torx-Code P1 — error recovery: a failed `edit_file` now returns the closest matching
+   lines with their line number, so the model can correct a mis-copied `old_string`
+   instead of repeating it. Bounded in scan size, pattern size and snippet length.
+7. Torx-Code P1 — bilingual nudge: the "you announced an action instead of calling the
+   tool" guard now also matches English promises, since the model replies in the user's
+   language.
+
 ## Next planned work
 
-1. Raise coverage for the remaining UI/CLI paths of `Torx_Chat/torx_chat.py` (~60%).
-2. Split the large `TorxApp` class (`Torx_Coder/torx_coder.py`) into UI, file-explorer
+1. Keep the pinned action SHAs current: dependabot now proposes updates with a 7-day
+   cooldown, but the tag comment next to each SHA has to be updated with the SHA.
+2. Raise coverage for the remaining UI/CLI paths of `Torx_Chat/torx_chat.py` (~60%).
+3. Split the large `TorxApp` class (`Torx_Coder/torx_coder.py`) into UI, file-explorer
    and session modules; the file is ~755 lines and mixes three responsibilities.
-3. Align the agent context budget with the Ollama `num_ctx` of the model: the default
-   budget (~15k tokens) is larger than the `num_ctx` in `Torx_Configs/*`, so Ollama
-   silently truncates the prompt before the agent's own budget kicks in.
-4. Re-validate the agent loop against a real local Ollama model (manual smoke test).
-5. Consider retries for the Torx-Chat streaming request, which today fails on the first
-   transient error.
+4. (done in run 5) Align the agent context budget with the Ollama `num_ctx`: the agent
+   now sends `AGENT_NUM_CTX` and derives the budget from it.
+5. Re-validate the agent loop against a real local Ollama model (manual smoke test).
+6. Consider retries for the Torx-Chat streaming request, which today fails on the first
+   transient error, and send it the same `num_ctx` the agent now sends.
+7. Add an `AGENT_MAX_TOKENS` (`num_predict`) for the agent so a runaway generation
+   cannot consume the whole window.
+8. Widen the mutation-testing selection beyond `tests/test_agent_core.py` once the run
+   fits comfortably inside the job budget, and only then gate on the mutation score.
 
 ## Constraints
 

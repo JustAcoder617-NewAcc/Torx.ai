@@ -11,3 +11,9 @@ htmlcov/
 .coverage
 .opencode/
 AGENTS.MD
+build/
+dist/
+*.egg-info/
+mutants/
+.mutmut-cache
+.venv-local/
