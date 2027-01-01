@@ -553,6 +553,50 @@ class TorxApp(App):
 
         self.set_status("TORX IS THINKING...", "yellow")
 
+    def _finish_thinking_block(self):
+        """Converte o bloco de thinking ao vivo em Markdown e fecha o estado."""
+
+        if not self._thinking_started:
+            return
+
+        widget = self._thinking_widget
+        text = self._thinking_buffer
+
+        self._thinking_started = False
+        self._thinking_widget = None
+        self._thinking_buffer = ""
+        self._last_thinking_flush = 0.0
+
+        self.call_later(
+            self._replace_in_place_with_markdown,
+            widget,
+            text,
+            "thinking-md",
+        )
+
+    def _finish_response_block(self):
+        """Fecha o bloco de resposta atual.
+
+        Cada resposta do modelo é um bloco próprio: sem fechar o bloco quando
+        uma ferramenta roda, o texto anterior à ferramenta e a resposta final
+        ficariam colados no mesmo Markdown, sem separador nem prefixo.
+        """
+
+        if self._stream_started:
+            # A atualização é limitada por tempo e o widget acabou de ser
+            # montado, então o último trecho é gravado depois do próximo
+            # refresh, quando o widget já está na árvore.
+            self.call_after_refresh(
+                self._update_markdown_widget,
+                self._stream_widget,
+                self._stream_buffer,
+            )
+
+        self._stream_buffer = ""
+        self._stream_started = False
+        self._stream_widget = None
+        self._last_stream_flush = 0.0
+
     # ========================================================
     # ASSISTANT STREAM (MARKDOWN COM BATCHING)
     # ========================================================
@@ -573,18 +617,7 @@ class TorxApp(App):
             had_thinking = self._thinking_started
 
             if had_thinking:
-                thinking_widget = self._thinking_widget
-                thinking_text = self._thinking_buffer
-                self._thinking_started = False
-                self._thinking_widget = None
-                self._thinking_buffer = ""
-                self._last_thinking_flush = 0.0
-                self.call_later(
-                    self._replace_in_place_with_markdown,
-                    thinking_widget,
-                    thinking_text,
-                    "thinking-md",
-                )
+                self._finish_thinking_block()
 
             prefix = Text()
             if had_thinking:
@@ -618,6 +651,12 @@ class TorxApp(App):
         if event.kind == "assistant_delta":
             self.handle_assistant_delta(event.message)
             return
+
+        # Uma ferramenta encerra a resposta que estava sendo transmitida: o que
+        # o modelo escrever depois é outra resposta e precisa de um bloco novo.
+        if event.kind in ("tool_start", "tool_end", "tool_error"):
+            self._finish_thinking_block()
+            self._finish_response_block()
 
         styles = {
             "thinking": ("TORX", "dim cyan"),
@@ -830,10 +869,7 @@ class TorxApp(App):
                 self._thinking_buffer = ""
 
             if self._stream_started:
-                self._update_markdown_widget(
-                    self._stream_widget,
-                    self._stream_buffer,
-                )
+                self._finish_response_block()
             elif isinstance(response, str) and response.strip():
                 self.write_markdown_response(response)
 
