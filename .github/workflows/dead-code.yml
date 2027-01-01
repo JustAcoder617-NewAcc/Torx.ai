@@ -56,9 +56,11 @@ jobs:
       - name: Dead Code Summary
         if: always()
         run: |
-          echo "## Dead Code Detection" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scanner: Vulture" >> "$GITHUB_STEP_SUMMARY"
-          echo "Minimum confidence: 90%" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review job logs for potentially unused code." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Dead Code Detection"
+            echo ""
+            echo "Repository: Torx.ai"
+            echo "Scanner: Vulture"
+            echo "Minimum confidence: 90%"
+            echo "Review job logs for potentially unused code."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -88,8 +88,10 @@ jobs:
       - name: Build Summary
         if: always()
         run: |
-          echo "## Build & Package Validation" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Python: 3.13" >> "$GITHUB_STEP_SUMMARY"
-          echo "Build and package validation results are available in the job logs." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Build & Package Validation"
+            echo ""
+            echo "Repository: Torx.ai"
+            echo "Python: 3.13"
+            echo "Build and package validation results are available in the job logs."
+          } >> "$GITHUB_STEP_SUMMARY"
