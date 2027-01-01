@@ -7,14 +7,14 @@ Maintained by: AI Releaser (`[ai-releaser]`)
 
 | Field | Value |
 | --- | --- |
-| Latest published version | `1.0.0` |
-| Version being prepared | `1.1.0` (`MINOR`) |
-| Latest Git tag | `v1.0.0` (annotated, points to commit `41cf8f2`) |
-| Latest GitHub Release | <https://github.com/JustAcoder617-NewAcc/Torx.ai/releases/tag/v1.0.0> |
-| Latest release asset | `Torx.ai-v1.0.0.zip` — 93.114 bytes |
-| Declared version file | `VERSION` (`1.1.0` after this preparation) |
-| `main` at preparation start | `ff86514` — merge of pull request #22 |
-| Next version after `1.1.0` | `1.1.1` for fixes, `1.2.0` for new features |
+| Latest published version | `1.1.0` |
+| Latest Git tag | `v1.1.0` (annotated, tag object `e657a6f`, points to commit `07aedb6`) |
+| Latest GitHub Release | <https://github.com/JustAcoder617-NewAcc/Torx.ai/releases/tag/v1.1.0> |
+| Release asset | `Torx.ai-v1.1.0.zip` — 136.533 bytes (asset id `981974984`, state `uploaded`) |
+| SHA-256 of the asset | `7aa4b7c639f976231aab13bf174ee6cb1c158af93d6e32027ee73849379c62e9` |
+| Declared version file | `VERSION` (`1.1.0`) |
+| Previous release | `v1.0.0` — 2026-12-31, commit `41cf8f2` |
+| Next version to prepare after this one | `1.1.1` for fixes, `1.2.0` for new features |
 
 A release is only reported as published here after the tag, the GitHub Release and a
 real download of the ZIP asset have been verified.
@@ -24,18 +24,17 @@ real download of the ZIP asset have been verified.
 | Step | State |
 | --- | --- |
 | Version calculated | done — `1.1.0`, increment `MINOR` over `1.0.0` |
-| `main` inspected | done — `ff86514`, 47 commits since `v1.0.0`, no tag or release for `1.1.0` |
-| Local validation | done — 246 tests, 92,77% coverage, Ruff, mypy, Bandit, syntax, `pip-audit` and the launcher build |
+| `main` validated | done — 246 tests, 92,77% coverage, all functional CI gates green |
 | Release metadata written | done — `VERSION`, `RELEASES/` |
-| Release metadata merged into `main` | pending — `ai-releaser/v1.1.0` branch and pull request |
-| Tag created locally | pending |
-| Tag pushed to GitHub | pending |
-| ZIP generated from the tag | pending |
-| ZIP validated | pending |
-| ZIP uploaded to the GitHub Release | pending |
-| GitHub Release published | pending |
-| Release URL, tag, notes and download verified | pending |
-| Release documentation updated | in progress — this file records preparation only |
+| Release metadata merged into `main` | done — pull request #30, squash commit `07aedb6` |
+| Tag created locally | done — annotated tag `v1.1.0` |
+| Tag pushed to GitHub | done — tag object `e657a6f`, commit `07aedb6` |
+| ZIP generated from the tag | done — `git archive` from `v1.1.0` |
+| ZIP validated | done — 60 files identical to the tag tree, no secrets |
+| ZIP uploaded to the GitHub Release | done — asset id `981974984`, state `uploaded` |
+| GitHub Release published | done — published 2027-01-01T05:14:01Z, not a draft |
+| Release URL, tag, notes and download verified | done — downloaded asset reproduces the SHA-256 above |
+| Release documentation updated | done — this file |
 
 ## Publication log
 
@@ -48,10 +47,24 @@ real download of the ZIP asset have been verified.
 - 2027-01-01 — Local validation passed in a clean Python 3.13.15 virtualenv created from
   `requirements.txt`: 246 tests passed, coverage 92,77% (floor 85%), Ruff clean, mypy
   clean, Bandit 0 findings at medium or above, syntax check clean, `pip-audit` reported no
-  known vulnerabilities, and a clean `gcc -O2 -Wall -Wextra` build of `Run.c` produced a
-  binary identical to the committed `TorxApp`.
-- 2027-01-01 — Release metadata prepared on branch `ai-releaser/v1.1.0`: `VERSION` set to
-  `1.1.0`, `CHANGELOG.md`, `HISTORY.md`, `STATUS.md` and `PLAN.md` updated.
+  known vulnerabilities, `python -m build --wheel` produced `torx_ai-1.1.0`, and a clean
+  `gcc -O2 -Wall -Wextra` build of `Run.c` produced a binary identical to the committed
+  `TorxApp`.
+- 2027-01-01 — Release metadata merged into `main` as `07aedb6` (pull request #30). 20 of
+  the 23 CI checks on the pull request head passed; the three that failed are the
+  pre-existing style gates listed under blockers, and this pull request introduced no new
+  markdown violations.
+- 2027-01-01 — Annotated tag `v1.1.0` created on `07aedb6` and pushed (tag object
+  `e657a6f`).
+- 2027-01-01 — `Torx.ai-v1.1.0.zip` generated from the tag and verified file by file
+  against the tag tree (60 files, identical blob SHA-256 per file, no `.git`, `.venv`,
+  caches, `.env` or credentials). The archive preserves the executable bit on `TorxApp`,
+  `rebase.sh` and the two entry scripts.
+- 2027-01-01 — GitHub Release `v1.1.0` published with the notes and the ZIP asset.
+- 2027-01-01 — Publication verified: the tag resolves to `07aedb6`, the asset is in state
+  `uploaded`, and a fresh download of the asset reproduces the SHA-256 above and validates
+  file by file. Extracting it and restoring the executable bit of `TorxApp` makes its own
+  suite pass with 246 tests.
 
 ## Blockers and known problems
 
@@ -66,7 +79,7 @@ real download of the ZIP asset have been verified.
   Every functional gate — `test`, `coverage`, `ruff`, `mypy`, `bandit`, `semgrep`,
   `gitleaks`, `codeql`, `mutation-testing`, `dead-code-analysis`, `architecture`,
   `license-compliance`, `audit`, `syntax-check`, `build-and-package` and Python
-  3.11/3.12/3.13 — passed on `ff86514`.
+  3.11/3.12/3.13 — passed on both `ff86514` and `07aedb6`.
 - Five other pull requests (#24, #25, #26 dependabot bumps; #28 `ai-bughunter`; #29
   `ai-revisor`) remain open and are **not** part of `v1.1.0`.
 - `Torx_Chat/torx_chat.py` is at 67% coverage; the untested paths are Textual UI
@@ -77,7 +90,7 @@ real download of the ZIP asset have been verified.
   the application with an error.
 - The project has no finalized open-source license; `license.md` states the current terms
   of use.
-- `git archive` stores the executable bit for `TorxApp`, `rebase.sh` and the two entry
-  scripts; extractors that discard Unix mode bits (for example Python's
-  `ZipFile.extractall`) leave them non-executable. Use `unzip` or the GitHub source
-  archive if the launcher must run straight from the extracted tree.
+- Extractors that discard Unix mode bits (for example Python's `ZipFile.extractall`) leave
+  `TorxApp`, `rebase.sh` and the two entry scripts non-executable, which makes four
+  launcher tests fail until the bit is restored. Use `unzip` or the GitHub source archive
+  if the launcher must run straight from the extracted tree.
