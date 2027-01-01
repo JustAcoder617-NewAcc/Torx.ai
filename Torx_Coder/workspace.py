@@ -26,6 +26,8 @@ class Workspace:
         ".env.production",
         "id_rsa",
         "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
         "credentials.json",
     }
 
