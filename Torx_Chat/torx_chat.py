@@ -82,7 +82,16 @@ class TorxChatApp(App):
     TITLE = "Torx AI"
     SUB_TITLE = "Chatbot Local"
 
-    MAX_CONTEXT_CHARS = 24000
+    # Janela de contexto pedida ao Ollama em cada requisição. Sem num_ctx
+    # explícito o servidor usa o do modelo e apara o prompt por conta própria,
+    # sem o chat saber o que foi descartado. O padrão acompanha o num_ctx do
+    # Torx_Configs (Modelfile do Torx-Chat).
+    NUM_CTX = 2048
+    # Estimativa conservadora de caracteres por token usada para derivar o
+    # orçamento de histórico a partir de num_ctx.
+    CHARS_PER_TOKEN = 3
+    CONTEXT_BUDGET_RATIO = 0.75
+    MAX_CONTEXT_CHARS = int(NUM_CTX * CHARS_PER_TOKEN * CONTEXT_BUDGET_RATIO)
     KEEP_RECENT_MESSAGES = 2
     MAX_RETRIES = 2
     RETRY_BACKOFF_SECONDS = 1.0
@@ -176,6 +185,16 @@ class TorxChatApp(App):
     # INICIALIZAÇÃO
     # ========================================================
 
+    @classmethod
+    def default_context_budget(cls, num_ctx: int) -> int:
+        """Orçamento de histórico que cabe na janela pedida ao Ollama.
+
+        Um orçamento maior que a janela faria o servidor aparar o prompt sem o
+        chat saber, então o padrão é derivado de `num_ctx`.
+        """
+
+        return int(num_ctx * cls.CHARS_PER_TOKEN * cls.CONTEXT_BUDGET_RATIO)
+
     def __init__(self):
 
         super().__init__()
@@ -206,9 +225,10 @@ class TorxChatApp(App):
 
         self.temperature = get_float_env("TEMPERATURE", 0.7)
         self.max_tokens = get_int_env("MAX_TOKENS", 2048)
+        self.num_ctx = get_int_env("CHAT_NUM_CTX", self.NUM_CTX)
         self.max_context_chars = get_int_env(
             "CHAT_MAX_CONTEXT_CHARS",
-            self.MAX_CONTEXT_CHARS
+            self.default_context_budget(self.num_ctx)
         )
         self.max_retries = get_int_env(
             "CHAT_MAX_RETRIES",
@@ -253,6 +273,11 @@ class TorxChatApp(App):
         if self.max_tokens <= 0:
             raise ValueError(
                 "MAX_TOKENS deve ser positivo."
+            )
+
+        if self.num_ctx <= 0:
+            raise ValueError(
+                "CHAT_NUM_CTX deve ser positivo."
             )
 
         if self.max_context_chars <= 0:
@@ -894,7 +919,8 @@ class TorxChatApp(App):
 
                 "options": {
                     "temperature": self.temperature,
-                    "num_predict": self.max_tokens
+                    "num_predict": self.max_tokens,
+                    "num_ctx": self.num_ctx
                 }
             },
 

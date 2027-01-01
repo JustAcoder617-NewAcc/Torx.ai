@@ -280,3 +280,44 @@
 - Rationale: a mis-copied `old_string` is the most common tool failure of the agent, and
   a bare "not found" leaves the model retrying the same text. The hint turns the failure
   into a correction. The bounds keep a large file from making an error path expensive.
+
+### D27. Group `GITHUB_STEP_SUMMARY` echoes instead of suppressing SC2129
+
+- Decision: every summary step writes through one `{ ... } >> "$GITHUB_STEP_SUMMARY"`
+  block.
+- Rationale: CI runs actionlint with shellcheck, and `SC2129` is raised per step, not per
+  file. Grouping is the form shellcheck itself recommends, keeps the number of file
+  opens to one, and needs no suppression comment. `actionlint` must be run with
+  shellcheck installed locally, otherwise this gate looks green when it is not.
+
+### D28. Keep an `AGENTS.md` next to the CTO log
+
+- Decision: add `AGENTS.md` at the repository root with the gate commands and the
+  operational traps of this repo.
+- Rationale: the expensive mistakes of that run were environmental (`mutants/` breaking
+  `pytest` collection, actionlint without shellcheck), not conceptual. They belong where
+  the next agent looks first.
+
+### D29. Derive the Torx-Chat history budget from the requested window
+
+- Decision: `TorxChatApp` sends `num_ctx` (`CHAT_NUM_CTX`, default 2048 - the value of the
+  `Torx_Configs` Modelfile) in every request and derives the default conversation budget
+  from it (`num_ctx` x 3 characters per token x 75% = 4608 characters). An explicit
+  `CHAT_MAX_CONTEXT_CHARS` still wins.
+- Rationale: the chat trimmed the conversation to 24000 characters while the shipped
+  model declares a 2048-token window (`Torx_Configs`), so the app believed it had a
+  budget roughly four times larger than the window and the server trimmed the prompt on
+  its own. Sending no `num_ctx` also let the window depend on the model file instead of on
+  the app. Both applications now configure the window the same way, and a test keeps each
+  default aligned with its Modelfile.
+
+### D30. A failed task leaves no turn in the agent history
+
+- Decision: `AgentCore.chat()` finds the turn by message identity and deletes it
+  (`_rollback_turn`) when `_run_task()` raises. Torx-Chat already rolled back a failed
+  request; the agent did not.
+- Rationale: an orphan user message - often followed by tool calls with no conclusion -
+  made the next request carry an unanswered task, so the model could answer both requests
+  in one turn, and the dead turn consumed context budget until trimming dropped it. The
+  deletion is by identity because `apply_context_budget()` can remove older turns while
+  the request runs, which invalidates indexes.

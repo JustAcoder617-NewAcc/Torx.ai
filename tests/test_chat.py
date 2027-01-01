@@ -181,6 +181,85 @@ def test_chat_context_budget_default_and_override(monkeypatch):
         TorxChatApp()
 
 
+# ---------------------------------------------------------------------------
+# Janela de contexto (CHAT_NUM_CTX)
+# ---------------------------------------------------------------------------
+
+def test_chat_num_ctx_defaults_to_the_shipped_model_window(monkeypatch):
+    set_chat_env(monkeypatch)
+    monkeypatch.delenv("CHAT_NUM_CTX", raising=False)
+    monkeypatch.delenv("CHAT_MAX_CONTEXT_CHARS", raising=False)
+
+    app = TorxChatApp()
+
+    assert app.num_ctx == TorxChatApp.NUM_CTX
+    # 2048 tokens * 3 caracteres/token * 75%
+    assert TorxChatApp.MAX_CONTEXT_CHARS == 4608
+    assert app.max_context_chars == TorxChatApp.MAX_CONTEXT_CHARS
+
+
+def test_chat_num_ctx_env_scales_the_default_context_budget(monkeypatch):
+    set_chat_env(monkeypatch)
+    monkeypatch.delenv("CHAT_MAX_CONTEXT_CHARS", raising=False)
+    monkeypatch.setenv("CHAT_NUM_CTX", "8192")
+
+    app = TorxChatApp()
+
+    assert app.num_ctx == 8192
+    assert app.max_context_chars == 8192 * 3 * 0.75
+    assert app.max_context_chars > TorxChatApp.MAX_CONTEXT_CHARS
+
+
+def test_explicit_chat_context_budget_wins_over_num_ctx(monkeypatch):
+    set_chat_env(monkeypatch)
+    monkeypatch.setenv("CHAT_NUM_CTX", "8192")
+    monkeypatch.setenv("CHAT_MAX_CONTEXT_CHARS", "1000")
+
+    assert TorxChatApp().max_context_chars == 1000
+
+
+def test_chat_num_ctx_rejects_invalid_values(monkeypatch):
+    set_chat_env(monkeypatch)
+
+    for value in ("0", "-1", "muitos"):
+        monkeypatch.setenv("CHAT_NUM_CTX", value)
+        with pytest.raises(ValueError, match="CHAT_NUM_CTX"):
+            TorxChatApp()
+
+
+def test_chat_num_ctx_is_sent_to_the_model(monkeypatch):
+    set_chat_env(monkeypatch)
+
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def iter_lines(self):
+            return iter([
+                json.dumps(
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "done": True,
+                    }
+                ).encode("utf-8")
+            ])
+
+        def close(self):
+            pass
+
+    def fake_post(_url, json=None, **kwargs):
+        captured.update(json)
+        return FakeResponse()
+
+    monkeypatch.setattr(torx_chat.requests, "post", fake_post)
+
+    asyncio.run(TorxChatApp()._request_chat("oi"))
+
+    assert captured["options"]["num_ctx"] == TorxChatApp.NUM_CTX
+
+
 def test_trim_history_keeps_the_recent_messages(chat_app):
     chat_app.messages = [
         {"role": "user", "content": "a" * 100},
@@ -589,6 +668,7 @@ def test_empty_values_fall_back_to_the_documented_defaults(monkeypatch):
         "CHATBOT_NAME",
         "TEMPERATURE",
         "MAX_TOKENS",
+        "CHAT_NUM_CTX",
         "CHAT_MAX_CONTEXT_CHARS",
         "CHAT_MAX_RETRIES",
         "CHAT_RETRY_BACKOFF",
@@ -602,6 +682,7 @@ def test_empty_values_fall_back_to_the_documented_defaults(monkeypatch):
     assert app.chatbot_name == "Torx AI"
     assert app.temperature == 0.7
     assert app.max_tokens == 2048
+    assert app.num_ctx == TorxChatApp.NUM_CTX
     assert app.max_context_chars == TorxChatApp.MAX_CONTEXT_CHARS
     assert app.max_retries == TorxChatApp.MAX_RETRIES
     assert app.retry_backoff == TorxChatApp.RETRY_BACKOFF_SECONDS

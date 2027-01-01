@@ -231,7 +231,8 @@ MAX_TOKENS=2048
 MAX_ITERATIONS=10
 AGENT_NUM_CTX=4096
 AGENT_MAX_CONTEXT_CHARS=9216
-CHAT_MAX_CONTEXT_CHARS=24000
+CHAT_NUM_CTX=2048
+CHAT_MAX_CONTEXT_CHARS=4608
 AGENT_MAX_RETRIES=2
 AGENT_RETRY_BACKOFF=1.0
 CHAT_MAX_RETRIES=2
@@ -241,6 +242,9 @@ CHAT_RETRY_BACKOFF=1.0
 O arquivo `.env.example` versionado no repositório lista todas as variáveis com os valores padrão; copie-o
 (`cp .env.example .env`) e ajuste o que precisar.
 
+Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e
+usa o padrão da tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e
+`AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat) continuam exigindo um valor.
 Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e usa o padrão da
 tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat)
 continuam exigindo um valor.
@@ -260,7 +264,8 @@ continuam exigindo um valor.
 | `MAX_ITERATIONS` | Torx-Code | `10` | Número máximo de iterações do loop do agente; precisa ser positivo. |
 | `AGENT_NUM_CTX` | Torx-Code | `4096` | Janela de contexto (`num_ctx`) enviada ao Ollama em cada requisição. Precisa acompanhar o `num_ctx` do modelo em uso; o padrão é o do `Torx_Coder_Configs` e mantém a memória baixa em máquinas de 8 GB. Precisa ser positivo. |
 | `AGENT_MAX_CONTEXT_CHARS` | Torx-Code | `9216` | Orçamento de caracteres do histórico enviado ao modelo. O padrão é derivado de `AGENT_NUM_CTX` (`num_ctx` × 3 caracteres por token × 75%), para o histórico nunca passar da janela do modelo e ser truncado pelo Ollama sem o agente saber. Ao ultrapassar, o agente compacta resultados antigos de ferramentas e descarta turnos antigos, nunca o turno atual; precisa ser positivo. |
-| `CHAT_MAX_CONTEXT_CHARS` | Torx-Chat | `24000` | Orçamento de caracteres da conversa (inclui o system prompt). Ao ultrapassar, as mensagens mais antigas são descartadas, preservando as duas últimas; precisa ser positivo. |
+| `CHAT_NUM_CTX` | Torx-Chat | `2048` | Janela de contexto (`num_ctx`) enviada ao Ollama em cada requisição, igual ao `AGENT_NUM_CTX` do Torx-Code. O padrão é o `num_ctx` do `Torx_Configs` (Modelfile do Torx-Chat); ao aumentar a janela, aumente `CHAT_MAX_CONTEXT_CHARS` na mesma proporção. Precisa ser positivo. |
+| `CHAT_MAX_CONTEXT_CHARS` | Torx-Chat | `4608` | Orçamento de caracteres da conversa (inclui o system prompt). O padrão é derivado de `CHAT_NUM_CTX` (`num_ctx` × 3 caracteres por token × 75%), para a conversa nunca passar da janela do modelo e ser aparada pelo Ollama sem o chat saber. Ao ultrapassar, as mensagens mais antigas são descartadas, preservando as duas últimas; precisa ser positivo. |
 | `AGENT_MAX_RETRIES` | Torx-Code | `2` | Quantas vezes uma requisição ao modelo é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
 | `AGENT_RETRY_BACKOFF` | Torx-Code | `1.0` | Espera em segundos antes da primeira retentativa; dobra a cada tentativa seguinte (`1.0`, `2.0`, ...). `0` desativa a espera, útil em testes; precisa ser numérico e não negativo. |
 | `CHAT_MAX_RETRIES` | Torx-Chat | `2` | Quantas vezes a requisição do chat é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504, stream interrompido). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
