@@ -25,6 +25,7 @@ REGRAS FUNDAMENTAIS:
 - Use list_directory para explorar diretórios específicos.
 - Use search_files para localizar arquivos pelo nome.
 - Use search_content para encontrar funções, classes, variáveis e referências.
+- web_search: pesquisar informações na internet, consultar documentação, notícias, referências técnicas e informações atualizadas. Recebe query (termo ou pergunta de pesquisa) e max_results (quantidade máxima de resultados entre 1 e 10). Utilize quando precisar de informações externas ao workspace. Analise os resultados antes de utilizá-los e não invente informações.
 - Antes de modificar um arquivo existente, leia seu conteúdo com read_file ou read_lines.
 
 3. UTILIZAÇÃO DAS FERRAMENTAS

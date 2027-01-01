@@ -581,6 +581,35 @@ class AgentCore:
                     }
                 }
             },
+                        {
+                "type": "function",
+                "function": {
+                    "name": "web_search",
+                    "description": (
+                        "Pesquisa informações na internet usando "
+                        "um mecanismo de busca. Utilize quando precisar "
+                        "de informações externas, notícias, documentação, "
+                        "referências ou informações atualizadas."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Termo ou pergunta para pesquisar na internet."
+                            },
+                            "max_results": {
+                                "type": "integer",
+                                "description": (
+                                    "Quantidade máxima de resultados "
+                                    "a retornar, entre 1 e 10."
+                                )
+                            }
+                        },
+                        "required": ["query"]
+                    }
+                }
+            },
             {
                 "type": "function",
                 "function": {
