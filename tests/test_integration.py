@@ -558,7 +558,72 @@ def test_env_example_configures_both_apps(monkeypatch, tmp_path):
     assert coder.max_iterations == int(values["MAX_ITERATIONS"])
     assert chat.chatbot_name == values["CHATBOT_NAME"]
     assert chat.system_prompt == values["AGENT_SYSTEM_PROMPT_CHATBOT"]
+    assert chat.num_ctx == int(values["CHAT_NUM_CTX"])
+    assert chat.max_context_chars == int(values["CHAT_MAX_CONTEXT_CHARS"])
+    assert coder.agent.num_ctx == int(values["AGENT_NUM_CTX"])
+    assert coder.agent.max_context_chars == int(values["AGENT_MAX_CONTEXT_CHARS"])
     assert coder.system_prompt == values["AGENT_SYSTEM_PROMPT"]
+
+
+# ---------------------------------------------------------------------------
+# Janela de contexto: código <-> Modelfiles <-> .env.example
+# ---------------------------------------------------------------------------
+
+def _modelfile_num_ctx(path):
+    found = None
+
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        parts = raw_line.strip().split()
+
+        if (
+            len(parts) == 3
+            and parts[0].upper() == "PARAMETER"
+            and parts[1].lower() == "num_ctx"
+        ):
+            found = int(parts[2])
+
+    return found
+
+
+def test_default_num_ctx_matches_the_shipped_modelfiles():
+    """O num_ctx padrão precisa acompanhar o Modelfile de cada aplicação.
+
+    Antes esse valor era sincronizado à mão: quando o Modelfile mudava, o app
+    continuava pedindo a janela antiga e o Ollama apara o prompt em silêncio.
+    """
+
+    from Torx_Chat.torx_chat import TorxChatApp
+    from Torx_Coder.core import AgentCore
+
+    assert _modelfile_num_ctx(CHAT_MODELFILE) == TorxChatApp.NUM_CTX
+    assert _modelfile_num_ctx(CODER_MODELFILE) == AgentCore.NUM_CTX
+
+
+def test_context_budgets_stay_inside_the_requested_window():
+    """O orçamento de histórico não pode passar da janela pedida ao Ollama."""
+
+    from Torx_Chat.torx_chat import TorxChatApp
+    from Torx_Coder.core import AgentCore
+
+    for app, num_ctx in (
+        (TorxChatApp, TorxChatApp.NUM_CTX),
+        (AgentCore, AgentCore.NUM_CTX),
+    ):
+        window_chars = num_ctx * app.CHARS_PER_TOKEN
+
+        assert app.MAX_CONTEXT_CHARS < window_chars
+
+
+def test_env_example_num_ctx_matches_the_application_defaults():
+    values = _env_example_values()
+
+    from Torx_Chat.torx_chat import TorxChatApp
+    from Torx_Coder.core import AgentCore
+
+    assert int(values["AGENT_NUM_CTX"]) == AgentCore.NUM_CTX
+    assert int(values["CHAT_NUM_CTX"]) == TorxChatApp.NUM_CTX
+    assert int(values["AGENT_MAX_CONTEXT_CHARS"]) == AgentCore.MAX_CONTEXT_CHARS
+    assert int(values["CHAT_MAX_CONTEXT_CHARS"]) == TorxChatApp.MAX_CONTEXT_CHARS
 
 
 # ---------------------------------------------------------------------------

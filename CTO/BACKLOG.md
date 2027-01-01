@@ -1,6 +1,6 @@
 # Torx.ai — CTO Backlog
 
-Last updated: 2026-12-31 (run 4)
+Last updated: 2026-01-01 (run 6)
 
 Priority legend: P0 (critical) → P3 (nice to have).
 
@@ -65,8 +65,19 @@ Priority legend: P0 (critical) → P3 (nice to have).
 - (done) O agente podia gastar todas as iterações repetindo a mesma chamada de ferramenta:
   a terceira chamada idêntica não é executada, o modelo recebe uma correção e, se insistir,
   a tarefa termina com uma mensagem explícita de loop detectado.
-- Torx-Chat não tem retentativa: uma falha temporária na requisição de streaming encerra a
-  resposta com erro. Reaproveitar a política do agente.
+- (done) Torx-Chat não tinha retentativa: uma falha temporária na requisição de
+  streaming encerrava a resposta com erro. O PR #22 trouxe a política do agente
+  (`CHAT_MAX_RETRIES`, `CHAT_RETRY_BACKOFF`) para o chat.
+- (done) Torx-Chat não informava a janela de contexto ao Ollama
+  (`CHAT_MAX_CONTEXT_CHARS` = 24000 caracteres contra uma janela de 2048 tokens no
+  Modelfile) e o histórico era aparado pelo servidor em silêncio. Agora o chat envia
+  `CHAT_NUM_CTX` como `num_ctx` e o orçamento padrão é derivado da janela (4608).
+- (done) Tarefa que falhava deixava o turno no histórico do agente: pedido do usuário sem
+  resposta, mais as chamadas de ferramenta já executadas. `AgentCore.chat()` agora remove
+  o turno inteiro quando a tarefa falha (`_rollback_turn`, por identidade de mensagem).
+- (done) `AGENT_NUM_CTX`/`CHAT_NUM_CTX` e o `num_ctx` dos Modelfiles eram sincronizados à
+  mão. `tests/test_integration.py` agora falha se o padrão de cada app divergir do seu
+  Modelfile ou do `.env.example`.
 
 ## P2
 
@@ -89,10 +100,16 @@ Priority legend: P0 (critical) → P3 (nice to have).
 - (done) Alinhar o orçamento de contexto do agente com o `num_ctx` do Ollama:
   `AGENT_NUM_CTX` (padrão 4096) agora vai em `options` de toda requisição e o orçamento
   padrão é derivado dele (`num_ctx × 3 caracteres/token × 75%` = 9216).
-- Enviar `num_ctx` também no cliente de streaming do Torx-Chat (`torx_chat.py`), que hoje
-  não informa janela nenhuma.
+- (done) Enviar `num_ctx` também no cliente de streaming do Torx-Chat: feito em run 6
+  (`CHAT_NUM_CTX`, padrão 2048, com orçamento derivado).
 - Adicionar `AGENT_MAX_TOKENS` (`num_predict`) ao agente: sem limite, uma geração
-  descontrolada pode consumir toda a janela antes de o histórico ser compactado.
+  descontrolada pode consumir toda a janela antes de o histórico ser compactado. O
+  padrão precisa continuar sendo o do Ollama (`-1`) para não truncar `write_file` de
+  arquivos grandes; por isso a variável deve ser opcional.
+- O `MAX_TOOL_RESULT_CHARS` do agente (12000) é maior que o orçamento de contexto padrão
+  (9216). Com `AGENT_NUM_CTX=4096` um único resultado de ferramenta já estoura o
+  orçamento e o corte não pode descartar o turno atual. Avaliar um teto derivado do
+  orçamento antes de mudar o comportamento do agente.
 
 ## P3
 

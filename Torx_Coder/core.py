@@ -1394,11 +1394,50 @@ COMUNICAÇÃO E LIMITES
         })
 
     def chat(self, user_message):
+        """Executa uma tarefa e mantém o histórico consistente.
 
-        self.messages.append({
+        Quando a tarefa falha (modelo fora do ar, HTTP definitivo), o turno é
+        removido do histórico: deixar o pedido sem resposta faria o modelo
+        seguinte responder aos dois pedidos e gastaria o orçamento de contexto
+        com um turno morto.
+        """
+
+        user_record = {
             "role": "user",
             "content": user_message
-        })
+        }
+
+        self.messages.append(user_record)
+
+        try:
+            return self._run_task()
+        except Exception:
+            self._rollback_turn(user_record)
+            raise
+
+    def _rollback_turn(self, user_record):
+        """Descarta do histórico o turno que falhou, a partir do pedido.
+
+        A remoção é por identidade porque o corte de contexto desloca os
+        índices das mensagens.
+        """
+
+        for index, message in enumerate(self.messages):
+            if message is user_record:
+                del self.messages[index:]
+
+                self.emit(
+                    "warning",
+                    "Turno descartado do histórico: a tarefa falhou "
+                    "antes de terminar."
+                )
+
+                return True
+
+        return False
+
+    def _run_task(self):
+        """Loop de iterações da tarefa em andamento até uma resposta final."""
 
         nudge_count = 0
         nudge_message = None

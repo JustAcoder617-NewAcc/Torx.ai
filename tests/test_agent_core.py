@@ -1019,11 +1019,97 @@ def test_nudge_instruction_is_removed_when_the_request_fails(mock_post):
         AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
         for message in agent.messages
     )
+    # O turno inteiro sai do histórico: o pedido ficaria sem resposta e o
+    # modelo seguinte responderia aos dois pedidos.
+    assert [message["role"] for message in agent.messages] == ["system"]
+
+
+@patch.object(requests, "post")
+def test_failed_task_leaves_no_orphan_user_message(mock_post):
+    mock_post.side_effect = requests.ConnectionError("recusada")
+
+    agent = make_agent(max_retries=0, retry_backoff=0)
+    before = [dict(message) for message in agent.messages]
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.chat("tarefa que falha")
+
+    assert agent.messages == before
+    assert "tarefa que falha" not in json.dumps(agent.messages)
+
+
+@patch.object(requests, "post")
+def test_failed_task_after_a_tool_call_drops_the_whole_turn(mock_post):
+    mock_post.side_effect = [
+        _tool_call_response("list_files", "{}"),
+        requests.ConnectionError("recusada"),
+    ]
+
+    tools = FakeTools(result="a.py")
+    agent = make_agent(tools=tools, max_iterations=4, max_retries=0, retry_backoff=0)
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.chat("liste os arquivos")
+
+    assert [message["role"] for message in agent.messages] == ["system"]
+    assert tools.calls == [("list_files", {})]
+
+
+@patch.object(requests, "post")
+def test_failed_task_keeps_previous_completed_turns(mock_post):
+    mock_post.side_effect = [
+        _ok_response("primeira resposta"),
+        requests.ConnectionError("recusada"),
+    ]
+
+    agent = make_agent(max_retries=0, retry_backoff=0)
+
+    assert agent.chat("primeira tarefa") == "primeira resposta"
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.chat("segunda tarefa")
+
     assert [message["role"] for message in agent.messages] == [
         "system",
         "user",
         "assistant",
     ]
+    assert agent.messages[1]["content"] == "primeira tarefa"
+
+    assert all(
+        "segunda tarefa" not in str(message.get("content", ""))
+        for message in agent.messages
+    )
+
+
+@patch.object(requests, "post")
+def test_failed_turn_is_rolled_back_after_context_trimming(mock_post):
+    """O descarte por identidade sobrevive ao corte de contexto do turno."""
+
+    mock_post.side_effect = [
+        _ok_response("ok antigo"),
+        _ok_response("ok antigo"),
+        _tool_call_response("list_files", "{}"),
+        requests.ConnectionError("recusada"),
+    ]
+
+    tools = FakeTools(result="b" * 400)
+    agent = make_agent(tools=tools, max_iterations=4, max_retries=0, retry_backoff=0)
+
+    for index in range(2):
+        assert agent.chat(f"tarefa antiga {index}") == "ok antigo"
+
+    agent.max_context_chars = agent.history_size() - 1
+
+    with pytest.raises(RuntimeError, match="Falha ao conectar"):
+        agent.chat("tarefa atual")
+
+    assert agent.dropped_turns >= 1
+    assert all(
+        "tarefa atual" not in str(message.get("content", ""))
+        for message in agent.messages
+    )
+    assert agent.messages[0]["role"] == "system"
 
 
 def test_load_dotenv_accepts_a_utf8_bom(tmp_path, monkeypatch):

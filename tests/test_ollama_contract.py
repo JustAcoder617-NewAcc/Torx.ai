@@ -38,6 +38,7 @@ CONFIG_VARS = [
     "MAX_ITERATIONS",
     "AGENT_MAX_CONTEXT_CHARS",
     "AGENT_NUM_CTX",
+    "CHAT_NUM_CTX",
     "CHAT_MAX_CONTEXT_CHARS",
     "AGENT_MAX_RETRIES",
     "AGENT_RETRY_BACKOFF",
@@ -216,7 +217,11 @@ def test_chat_streams_the_answer_over_http(monkeypatch):
         payload = requests[0]["payload"]
         assert payload["model"] == "qwen2.5:3b"
         assert payload["stream"] is True
-        assert payload["options"] == {"temperature": 0.7, "num_predict": 512}
+        assert payload["options"] == {
+            "temperature": 0.7,
+            "num_predict": 512,
+            "num_ctx": TorxChatApp.NUM_CTX,
+        }
         assert payload["messages"][0] == {
             "role": "system",
             "content": "Você é o Torx.",

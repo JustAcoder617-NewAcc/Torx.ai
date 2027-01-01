@@ -46,7 +46,12 @@ python -m build && twine check dist/*
   a blank line before and after.
 - Rebuild `TorxApp` after changing `Run.c`: `gcc -O2 -Wall -Wextra -o TorxApp Run.c`.
   `tests/test_integration.py` fails if the committed binary drifts from the source.
-- `AGENT_NUM_CTX` must stay aligned with the `num_ctx` in the Modelfile in use; the
-  agent's default context budget is derived from it.
+- `AGENT_NUM_CTX` and `CHAT_NUM_CTX` must stay aligned with the `num_ctx` parameter of the
+  Modelfile each application uses; both context budgets are derived from them
+  (`num_ctx * 3 chars/token * 75%`). `tests/test_integration.py` fails if either default
+  drifts from its Modelfile or from `.env.example`.
+- `AgentCore.chat()` removes the whole turn from the history when the task fails, and it
+  finds the turn by message identity because context trimming shifts the indexes. Any new
+  early `return`/`raise` inside `_run_task()` must keep that invariant.
 - Work on `ai-cto` only, commit with the `[AI CTO]` prefix, deliver through a pull
   request to `main`. Never push to `main`.

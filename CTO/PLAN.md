@@ -128,6 +128,32 @@ threshold was lowered.
    tool" guard now also matches English promises, since the model replies in the user's
    language.
 
+## Run 6 (2026-01-01) — P0/P1 focus, this run
+
+The brief again listed Dependency Audit, Coverage, mypy, Ruff and pytest (plus
+`dependabot.yml`) as failing. Live state: on `main` those five are green; the only two red
+checks on `main` head `232f9b9` are **GitHub Actions Workflow Linter** (shellcheck
+`SC2129` in ten summary steps) and **Documentation Quality Check** (two `README.md` lines
+over 120 columns). Both are already fixed on `ai-cto` (commits `1378408` and `60a7f4d`,
+PR #27, 23/23 green), and the dependabot PRs #24-#26 plus #28/#29 inherit the same two
+`main` defects, which is why they look red for reasons unrelated to their own diffs.
+
+1. Merged `origin/main` (PR #22/#30/#31) into `ai-cto` again and re-verified every gate on
+   the merged tree, so PR #27 keeps fixing the two failing checks on `main`.
+2. Torx-Chat P1 — explicit model window: `CHAT_NUM_CTX` (default 2048, the
+   `Torx_Configs` Modelfile value) is now sent as `num_ctx` on every request and the
+   default conversation budget is derived from it (4608 characters). The old fixed
+   24000-character budget was about four times the shipped 2048-token window, so the
+   server trimmed the prompt without the chat knowing. Backlog item closed.
+3. Torx-Code P1 — failed tasks no longer poison the history: `AgentCore.chat()` removes
+   the whole turn (request, partial assistant message and tool results) when the request
+   fails. Before, an orphan user message stayed in the history, so the next task was sent
+   with an unanswered request attached and the dead turn burned context budget.
+4. Tests: 5 for the chat window/budget plus 4 regression tests for the rollback, and a
+   new guard that keeps every `num_ctx` default, its Modelfile and `.env.example` in sync
+   (this was listed as a manual sync limitation in run 5). 246 → 258 tests, coverage
+   92.77% → 93.00%.
+
 ## Next planned work
 
 1. Keep the pinned action SHAs current: dependabot now proposes updates with a 7-day
