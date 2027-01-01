@@ -71,10 +71,10 @@ inicialização ele verifica a conexão com `GET /api/tags` e avisa caso o model
 
 Atalhos: `Ctrl+C` sai, `Ctrl+L` limpa a tela e `Ctrl+R` reseta a conversa.
 
-Falhas temporárias do modelo (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou stream
-interrompido) não encerram a resposta: a requisição é repetida até `CHAT_MAX_RETRIES` vezes, com
-espera crescente (`CHAT_RETRY_BACKOFF`), e a mensagem do usuário continua no histórico. Erros
-definitivos, como `404` de modelo inexistente, são exibidos na hora.
+Falhas temporárias do modelo (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou stream interrompido) não
+encerram a resposta: a requisição é repetida até `CHAT_MAX_RETRIES` vezes, com espera crescente
+(`CHAT_RETRY_BACKOFF`), e a mensagem do usuário continua no histórico. Erros definitivos, como `404` de modelo
+inexistente, são exibidos na hora.
 
 ### Torx-Code — `Torx_Coder/torx_coder.py`
 
@@ -89,6 +89,10 @@ Duas proteções do loop mantêm a tarefa viva sem consumir todas as iterações
   modelo inexistente, falham imediatamente.
 - **Chamadas idênticas de ferramenta** repetidas sem progresso não são executadas de novo: o modelo recebe um erro
   explicando a repetição e pedindo outra estratégia. Se ele insistir, a tarefa é interrompida com uma mensagem clara.
+
+Quando o modelo encerra a resposta apenas anunciando o que faria ("vou criar o arquivo", "I will create the file") sem
+ter chamado nenhuma ferramenta, o agente envia uma instrução interna pedindo a execução direta e dá ao modelo uma nova
+chance. Essa instrução é temporária: sai do histórico antes do turno seguinte.
 
 As requisições ao modelo são feitas em streaming (`POST /api/chat` com `stream: true`). Quando o modelo devolve
 raciocínio (`thinking`, `reasoning` ou `reasoning_content`), ele aparece na interface em tempo real sob o cabeçalho `🧠
@@ -129,7 +133,7 @@ Atualmente, o Torx utiliza:
 | Ollama | Execução local dos modelos de IA |
 | Qwen2.5 | Modelo de linguagem do chatbot (`qwen2.5:3b`) |
 | LFM3 | Modelo base do agente no Modelfile `Torx_Coder_Configs` (`lfm3`), usado por `Torx-Coder:latest` |
-| Qwen2.5-Coder | Modelo padrão do agente nas interfaces quando `AGENT_MODEL` não é definido (`qwen2.5-coder:3b`) |
+| Qwen2.5-Coder | Modelo padrão do agente nas interfaces quando nem `AGENT_MODEL` nem `LLM_MODEL` são definidos (`qwen2.5-coder:3b`) |
 | Modelfile | Personalidade e parâmetros padrão dos modelos criados no Ollama |
 | Python 3 + Textual/Rich | Interface de terminal do Torx-Chat e do Torx-Code |
 | python-dotenv | Leitura das configurações do arquivo `.env` |
@@ -157,7 +161,7 @@ ollama pull lfm3
 
 O `qwen2.5:3b` é a base do chatbot e o `lfm3` é a base do Modelfile do agente (`Torx_Coder_Configs`), usada para criar
 o `Torx-Coder:latest` no passo 5. O `qwen2.5-coder:3b` é o modelo padrão das interfaces do Torx-Code, usado quando
-`AGENT_MODEL` não é definido.
+nem `AGENT_MODEL` nem `LLM_MODEL` são definidos.
 
 ### 3. Clone o repositório
 
@@ -241,6 +245,9 @@ O arquivo `.env.example` versionado no repositório lista todas as variáveis co
 Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e
 usa o padrão da tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e
 `AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat) continuam exigindo um valor.
+Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e usa o padrão da
+tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat)
+continuam exigindo um valor.
 
 | Variável | Usada por | Padrão | Observações |
 | --- | --- | --- | --- |
@@ -324,10 +331,12 @@ python3 -m pytest -q
 ```
 
 > Os testes validam o comportamento padrão do agente, inclusive o modelo resolvido quando `AGENT_MODEL` não está
-> definido. Como `AgentCore` lê o `.env` da raiz, um `AGENT_MODEL` presente nesse arquivo (passo 6) passa a valer no
-> processo de teste e três casos de `tests/test_agent_core.py` (`test_agent_core_attributes`,
-> `test_request_model_posts_and_returns` e `test_agent_ignores_env_file_from_the_workspace`) falham por comparar com o
-> modelo padrão. Rode a suíte sem o `.env` da raiz ou sem `AGENT_MODEL` definido.
+> definido e a janela padrão de `AGENT_NUM_CTX`. Como `AgentCore` lê o `.env` da raiz, os valores desse arquivo
+> (passo 6) passam a valer no processo de teste e os casos que comparam com o padrão falham: com o `.env` copiado do
+> `.env.example`, falham quatro casos de `tests/test_agent_core.py` (`test_agent_core_attributes`,
+> `test_request_model_posts_and_returns`, `test_agent_ignores_env_file_from_the_workspace` e
+> `test_num_ctx_env_scales_the_default_context_budget`). Rode a suíte sem o `.env` da raiz ou sem `AGENT_MODEL`,
+> `AGENT_NUM_CTX` e `AGENT_MAX_CONTEXT_CHARS` definidos.
 
 ---
 
@@ -335,8 +344,8 @@ python3 -m pytest -q
 
 - Sistema operacional compatível com Ollama.
 - Ollama instalado.
-- Python 3.9 ou superior com `pip` (a matriz de compatibilidade do CI executa a suíte em Python 3.11, 3.12 e 3.13; os
-demais workflows usam 3.13).
+- Python 3.11 ou superior com `pip` (é o mínimo declarado em `requires-python` no `pyproject.toml`; a matriz de
+compatibilidade do CI executa a suíte em Python 3.11, 3.12 e 3.13 e os demais workflows usam 3.13).
 - Memória RAM suficiente para o modelo escolhido (o dono deste repo usa 8gb e roda o qwen2.5:3b liso com OOM killer as vezes).
 - Espaço em disco para armazenar os modelos.
 

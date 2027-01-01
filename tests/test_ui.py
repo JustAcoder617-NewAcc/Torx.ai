@@ -240,3 +240,106 @@ def test_empty_configuration_values_fall_back_to_the_documented_defaults(
     assert app.temperature == 0.2
     assert app.model == "qwen2.5-coder:3b"
     assert app.system_prompt is None
+
+
+def test_each_model_response_gets_its_own_block(tmp_path, monkeypatch):
+    """Uma ferramenta encerra o bloco: a resposta seguinte não pode colar nele."""
+
+    monkeypatch.chdir(tmp_path)
+    app = TorxApp()
+
+    def rendered_blocks():
+        blocks = []
+
+        for child in app.query_one("#chat-log").children:
+            source = getattr(child, "source", None)
+
+            if isinstance(source, str):
+                blocks.append(source)
+
+        return blocks
+
+    def fake_chat(prompt):
+        on_event = app.agent.on_event
+        on_event(AgentEvent(kind="thinking_delta", message="pensando"))
+        on_event(AgentEvent(kind="assistant_delta", message="Primeira parte."))
+        on_event(AgentEvent(kind="tool_start", message="list_files()"))
+        on_event(AgentEvent(kind="tool_end", message="list_files -> a.py"))
+        on_event(AgentEvent(kind="assistant_delta", message="Segunda parte."))
+        return "Segunda parte."
+
+    app.agent.chat = fake_chat
+
+    async def scenario():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+
+            prompt = app.query_one("#prompt", Input)
+            prompt.value = "oi"
+            await pilot.press("enter")
+
+            for _ in range(300):
+                await asyncio.sleep(0.01)
+                if not app.busy:
+                    break
+
+            await asyncio.sleep(0.05)
+            return rendered_blocks()
+
+    blocks = asyncio.run(scenario())
+
+    assert "Primeira parte." in blocks
+    assert "Segunda parte." in blocks
+    assert "Primeira parte.Segunda parte." not in blocks
+
+
+def test_thinking_blocks_are_not_merged_across_tool_calls(tmp_path, monkeypatch):
+    """Sem fechar o bloco de thinking na ferramenta, os dois raciocínios colam."""
+
+    monkeypatch.chdir(tmp_path)
+    app = TorxApp()
+
+    def rendered_blocks():
+        blocks = []
+
+        for child in app.query_one("#chat-log").children:
+            source = getattr(child, "source", None)
+
+            if isinstance(source, str):
+                blocks.append(source)
+
+        return blocks
+
+    def fake_chat(prompt):
+        on_event = app.agent.on_event
+        on_event(AgentEvent(kind="thinking_delta", message="raciocinio 1"))
+        on_event(AgentEvent(kind="tool_start", message="list_files()"))
+        on_event(AgentEvent(kind="tool_end", message="list_files -> a.py"))
+        on_event(AgentEvent(kind="thinking_delta", message="raciocinio 2"))
+        on_event(AgentEvent(kind="assistant_delta", message="Resposta final."))
+        return "Resposta final."
+
+    app.agent.chat = fake_chat
+
+    async def scenario():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+
+            prompt = app.query_one("#prompt", Input)
+            prompt.value = "oi"
+            await pilot.press("enter")
+
+            for _ in range(300):
+                await asyncio.sleep(0.01)
+                if not app.busy:
+                    break
+
+            await asyncio.sleep(0.05)
+            return rendered_blocks()
+
+    blocks = asyncio.run(scenario())
+
+    assert "raciocinio 1" in blocks
+    assert "raciocinio 2" in blocks
+    assert "raciocinio 1raciocinio 2" not in blocks
+    assert "Resposta final." in blocks

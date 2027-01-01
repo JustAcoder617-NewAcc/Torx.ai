@@ -124,6 +124,6 @@ All 23 checks pass on the PR head: `actionlint`, `actions-workflow-validation`,
 
 - Implemented locally: yes
 - Committed locally: yes
-- Pushed to GitHub: yes (see the final report of this run)
-- Pull Request: #27 (`ai-cto` → `main`), updated with this run's commits
-- Merged into `main`: no — awaiting the owner's review
+- Pushed to GitHub: yes
+- Pull Request: `ai-cto` → `main` (PR #23)
+- Merged into `main`: yes — merge commit `fab19bf`, after this run's validation

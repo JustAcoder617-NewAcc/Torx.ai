@@ -341,6 +341,7 @@ COMUNICAÇÃO E LIMITES
         self.compacted_tool_results = 0
         self.dropped_turns = 0
         self.model_request_retries = 0
+        self._terminal_stream_open = False
         self.messages = [
             {
                 "role": "system",
@@ -937,6 +938,29 @@ COMUNICAÇÃO E LIMITES
                 )
             return
 
+        # Os eventos "*_delta" são incrementais: cada um traz apenas o próximo
+        # pedaço da resposta. Tratá-los como linha de progresso imprimiria um
+        # "[TORX] ..." por fragmento e quebraria a resposta em várias linhas.
+        if kind == "thinking_delta":
+            # O raciocínio do modelo é uma visão da UI; no terminal ele só
+            # se misturaria à resposta.
+            return
+
+        if kind == "assistant_delta":
+            if self._terminal_stream_open:
+                print(event.message, end="", flush=True)
+                return
+
+            self._terminal_stream_open = True
+            print(f"[TORX] {event.message}", end="", flush=True)
+            return
+
+        # Qualquer outro evento é uma linha própria: a resposta em streaming
+        # precisa ser encerrada antes para não colar no prefixo seguinte.
+        if self._terminal_stream_open:
+            print(flush=True)
+            self._terminal_stream_open = False
+
         prefixes = {
             "thinking": "[TORX]",
             "assistant": "[TORX]",
@@ -1224,14 +1248,19 @@ COMUNICAÇÃO E LIMITES
 
     def _truncate_tool_result(self, result):
         text = str(result)
+        # O limite por resultado nunca pode passar do orçamento inteiro do
+        # histórico: um único read_file maior que o orçamento não poderia ser
+        # compactado depois (o turno atual nunca é descartado) e o prompt
+        # enviado ao Ollama estouraria a janela do modelo.
+        limit = min(self.MAX_TOOL_RESULT_CHARS, self.max_context_chars)
 
-        if len(text) <= self.MAX_TOOL_RESULT_CHARS:
+        if len(text) <= limit:
             return text
 
-        omitted = len(text) - self.MAX_TOOL_RESULT_CHARS
+        omitted = len(text) - limit
 
         return (
-            text[: self.MAX_TOOL_RESULT_CHARS]
+            text[:limit]
             + f"\n\n[Resultado truncado: {omitted} caracteres omitidos.]"
         )
 
@@ -1524,12 +1553,6 @@ COMUNICAÇÃO E LIMITES
                     )
                 self.emit("final", f"Tarefa finalizada{reason_suffix}.")
                 return content
-
-            if content.strip():
-                self.emit(
-                    "assistant",
-                    self._preview(content.strip(), 300)
-                )
 
             for call in tool_calls:
 

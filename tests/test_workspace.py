@@ -463,3 +463,18 @@ def test_get_file_info_does_not_report_the_metadata_change_time_as_creation(ws):
     assert (
         f"Modificado: {ws._format_timestamp(metadata.st_mtime)}" in info
     )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"],
+)
+def test_every_ssh_private_key_name_is_protected(ws, name):
+    """`ssh-keygen` gera quatro nomes de chave privada; todos são sensíveis."""
+
+    (ws.root / name).write_text("-----BEGIN PRIVATE KEY-----", encoding="utf-8")
+
+    with pytest.raises(PermissionError):
+        ws.read(name)
+
+    assert name not in ws.list_files()

@@ -1461,3 +1461,107 @@ def test_request_model_retries_truncated_body(mock_post):
 
     assert agent.request_model()["content"] == "Corpo completo"
     assert mock_post.call_count == 2
+
+
+@patch.object(requests, "post")
+def test_streamed_answer_is_printed_as_a_single_terminal_line(mock_post, capsys):
+    """Cada fragmento do stream é incremental, não uma linha de progresso."""
+
+    mock_post.return_value = mock_response(
+        "\n".join(
+            json.dumps({"message": {"role": "assistant", "content": part}})
+            for part in ("Ola", ", ", "mundo", "!")
+        )
+    )
+
+    agent = make_agent()
+    assert agent.chat("oi") == "Ola, mundo!"
+
+    output = capsys.readouterr().out
+    # Uma linha para a iteração, uma para a resposta inteira e uma para o fim.
+    assert output.splitlines() == [
+        "[TORX] Iteração 1/2: aguardando o modelo...",
+        "[TORX] Ola, mundo!",
+        "[TORX] Tarefa finalizada.",
+    ]
+
+
+@patch.object(requests, "post")
+def test_thinking_deltas_are_not_printed_to_the_terminal(mock_post, capsys):
+    mock_post.return_value = mock_response(
+        "\n".join(
+            [
+                json.dumps(
+                    {"message": {"role": "assistant", "thinking": "pensando"}}
+                ),
+                json.dumps({"message": {"role": "assistant", "content": "Feito."}}),
+            ]
+        )
+    )
+
+    agent = make_agent()
+    assert agent.chat("oi") == "Feito."
+
+    output = capsys.readouterr().out
+    assert "pensando" not in output
+    assert "[TORX] Feito." in output
+
+
+@patch.object(requests, "post")
+def test_text_before_a_tool_call_is_not_printed_twice(mock_post, capsys):
+    """O texto já chega em streaming; repeti-lo como prévia duplicaria a saída."""
+
+    mock_post.side_effect = [
+        mock_response(
+            "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "Vou listar os arquivos.",
+                            }
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "function": {
+                                            "name": "list_files",
+                                            "arguments": {},
+                                        }
+                                    }
+                                ],
+                            }
+                        }
+                    ),
+                ]
+            )
+        ),
+        _ok_response("Pronto."),
+    ]
+
+    agent = make_agent(tools=FakeTools(result="a.py"))
+    assert agent.chat("liste") == "Pronto."
+
+    output = capsys.readouterr().out
+    assert output.count("Vou listar os arquivos.") == 1
+
+
+def test_tool_result_cap_never_exceeds_the_context_budget():
+    """Um único resultado não pode consumir mais que o orçamento inteiro."""
+
+    agent = make_agent()
+    agent.MAX_TOOL_RESULT_CHARS = 12000
+
+    truncated = agent._truncate_tool_result("x" * 20000)
+    limit = min(agent.MAX_TOOL_RESULT_CHARS, agent.max_context_chars)
+
+    assert agent.max_context_chars < 12000
+    assert truncated.startswith("x" * limit)
+    assert "Resultado truncado" in truncated
+    assert len(truncated) < 12000
