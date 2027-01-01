@@ -5,6 +5,101 @@ O projeto segue [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MI
 
 ---
 
+## [1.1.0] — 2027-01-01
+
+Incremento `MINOR` sobre `1.0.0`. Reúne 47 commits de desenvolvimento publicados entre
+`v1.0.0` e `v1.1.0`, com novas funcionalidades retrocompatíveis — resposta em streaming
+no Torx-Code, exibição do raciocínio do modelo em tempo real, política de retentativa no
+Torx-Chat, janela de contexto explícita (`num_ctx`) — além de metadados de empacotamento,
+dez novos workflows de CI e 65 testes a mais (181 → 246).
+
+### Added (1.1.0)
+
+- **Resposta em streaming no Torx-Code** (`Torx_Coder/core.py`): as requisições usam
+  `POST /api/chat` com `stream: true` e o texto é entregue à interface à medida que chega,
+  em vez de esperar o corpo completo. Um stream que termina sem o objeto `done` do Ollama
+  é tratado como interrupção.
+- **Exibição ao vivo do raciocínio do modelo**: quando a resposta traz `thinking`,
+  `reasoning` ou `reasoning_content`, o conteúdo aparece em tempo real sob o cabeçalho
+  `🧠 TORX THINKING` e depois é convertido em Markdown no lugar, sem poluir a resposta
+  final.
+- **`AGENT_NUM_CTX`** (padrão `4096`): janela de contexto enviada ao Ollama em cada
+  requisição do Torx-Code. Sem `num_ctx` explícito o servidor aplica o padrão do modelo e
+  trunca o prompt sem o agente saber.
+- **Orçamento de contexto derivado da janela**: sem `AGENT_MAX_CONTEXT_CHARS` definido, o
+  limite passa a ser calculado de `AGENT_NUM_CTX` (3 caracteres por token, 75% da janela),
+  ou seja `9216` com `num_ctx=4096`. A variável continua aceita e tem precedência.
+- **Retentativa no Torx-Chat**: `CHAT_MAX_RETRIES` (padrão `2`) e `CHAT_RETRY_BACKOFF`
+  (padrão `1.0` s, dobrando a cada tentativa) repetem falhas temporárias do modelo —
+  conexão recusada, timeout, HTTP 408/429/500/502/503/504 e stream interrompido. Erros
+  definitivos, como `404` de modelo inexistente, continuam falhando de imediato, e a
+  mensagem do usuário permanece no histórico.
+- **Metadados de empacotamento** (`pyproject.toml`): projeto `torx-ai` com versão dinâmica
+  lida de `VERSION`, dependências declaradas e pacotes `Torx_Chat` e `Torx_Coder`, para
+  que o workflow de build consiga empacotar o projeto.
+- **Dez novos workflows de CI**: `Semgrep`, `Gitleaks`, `Python compatibility`
+  (3.11/3.12/3.13), `build and package validation`, `architecture dependency check`,
+  `dead code detection`, `mutation testing` (mutmut), `documentation quality`,
+  `license compliance` e `GitHub Actions linter`.
+- **Testes do contrato HTTP do Ollama** (`tests/test_ollama_contract.py`): cobrem formato
+  de requisição, streaming, campos de raciocínio e erros transitórios. A suíte passou de
+  181 para 246 casos.
+
+### Changed (1.1.0)
+
+- O modelo-base do Modelfile do agente (`Torx_Configs/Torx_Coder_Configs`) passou de
+  `qwen2.5-coder:3b` para `lfm3`. As interfaces continuam usando `qwen2.5-coder:3b` como
+  padrão quando `AGENT_MODEL` não é definido.
+- O `.env` é interpretado como o `python-dotenv` faz: valores entre aspas, escapes e
+  linhas vazias seguem a mesma semântica nos dois aplicativos.
+- Um valor de configuração vazio passou a ser tratado como não definido nas duas
+  interfaces, em vez de virar string vazia.
+- `edit_file` passou a sugerir o trecho mais próximo do conteúdo existente quando o texto
+  procurado não é encontrado, em vez de apenas falhar.
+- `get_file_info` deixou de reportar o `ctime` POSIX como data de criação do arquivo.
+- O `TorxApp` foi recompilado a partir de `Run.c` e o README foi reestruturado; todas as
+  actions dos workflows passaram a estar fixadas por commit SHA.
+- A documentação `CTO/` foi atualizada (`PLAN.md`, `STATUS.md`, `BACKLOG.md`,
+  `DECISIONS.md`) e o `SECURITY.md` foi ampliado.
+
+### Fixed (1.1.0)
+
+- A instrução temporária de "nudge" não entra mais no histórico do agente.
+- As diferenças de arquivo reportadas por `compare_files` refletem o conteúdo real e os
+  caminhos listados são reaproveitados entre chamadas.
+- Um stream do Torx-Chat que termina sem `done` é rejeitado, e a conexão é fechada quando
+  a requisição falha, em vez de deixar o stream aberto.
+- O system prompt do agente e a instrução de ação foram restaurados depois de uma
+  regressão.
+- O separador do bloco de raciocínio é renderizado corretamente e streams corrompidos do
+  chat passam a ser reportados.
+- `BINDINGS` do Torx-Code passou a ser tipado contra a classe base do Textual.
+- Falhas temporárias do Ollama são repetidas no Torx-Chat.
+- Dead code, mutation testing e a leitura de entrada do launcher em C foram corrigidos.
+- O workflow de qualidade de documentação e a estrutura Markdown foram corrigidos.
+- Os achados do linter de Actions foram corrigidos e todas as actions foram fixadas por
+  SHA.
+- A janela de contexto do agente foi alinhada ao `num_ctx` do modelo.
+
+### Security (1.1.0)
+
+- **`Gitleaks`** detecta segredos commitados a cada push e pull request.
+- **`Semgrep`** faz análise estática de segurança, somando-se a `Bandit` e `CodeQL`.
+- **`license compliance`** verifica as licenças das dependências.
+- Todas as actions dos workflows estão fixadas por commit SHA, impedindo que uma tag
+  móvel introduza código novo sem revisão.
+- O launcher continua sem executar comandos de sistema, e todo acesso a arquivos segue
+  passando por `Torx_Coder/workspace.py`.
+
+### Compatibility (1.1.0)
+
+- Python `>= 3.11`, testado em 3.11, 3.12 e 3.13.
+- Nenhuma variável de ambiente foi removida; `CHAT_MAX_RETRIES`, `CHAT_RETRY_BACKOFF` e
+  `AGENT_NUM_CTX` são opcionais.
+- Atenção: o padrão de `AGENT_MAX_CONTEXT_CHARS` no Torx-Code caiu de `60000` para `9216`,
+  derivado de `AGENT_NUM_CTX=4096`. Quem precisar do orçamento antigo deve definir
+  `AGENT_MAX_CONTEXT_CHARS` explicitamente.
+
 ## [1.0.0] — 2026-12-31
 
 Primeira versão oficial publicada no GitHub. Consolida o estado do repositório no
