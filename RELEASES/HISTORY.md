@@ -5,6 +5,126 @@ referência completa dos commits incluídos em cada release.
 
 ---
 
+## v1.1.0 — 2027-01-01
+
+| Campo | Valor |
+| --- | --- |
+| Versão | `1.1.0` |
+| Tag | `v1.1.0` (anotada) |
+| Branch de origem | `main` |
+| Commit anterior | `ff86514` — merge do pull request #22 (`ai-bughunter`) |
+| Tipo de incremento | `MINOR` |
+| Autor da preparação | AI Releaser (`[ai-releaser]`) |
+| Artefato | `Torx.ai-v1.1.0.zip` |
+| Release no GitHub | <https://github.com/JustAcoder617-NewAcc/Torx.ai/releases/tag/v1.1.0> |
+
+### Justificação da versão (1.1.0)
+
+O intervalo `v1.0.0..v1.1.0` contém funcionalidades novas e retrocompatíveis, o que exige
+incremento `MINOR` e o zeramento do `PATCH`:
+
+- resposta em streaming no Torx-Code e exibição ao vivo do raciocínio do modelo;
+- política de retentativa de falhas temporárias no Torx-Chat (`CHAT_MAX_RETRIES`,
+  `CHAT_RETRY_BACKOFF`);
+- janela de contexto explícita (`AGENT_NUM_CTX`) e orçamento de histórico derivado dela;
+- metadados de empacotamento (`pyproject.toml`) e dez novos workflows de CI.
+
+Nenhuma API pública, formato de configuração ou ferramenta foi removido de forma
+incompatível, então `MAJOR` não se aplica. O intervalo também traz correções, mas elas não
+são o motivo do incremento: a presença de funcionalidade nova determina `MINOR`, não
+`PATCH`.
+
+### Escopo (1.1.0)
+
+- 47 commits entre `v1.0.0` (`41cf8f2`) e `v1.1.0`.
+- 6 pull requests concluídos no intervalo (#14, #16, #17, #18, #20, #21, #22, #23).
+- A suíte de testes passou de 181 para 246 casos; a cobertura medida subiu de 91,48% para
+  92,77%.
+- Contribuidores: Alysson Antonio, Alysson Antonio (toinho), dependabot[bot] e os agentes
+  `[AI CTO]`, `[ai-bughunter]`, `[ai-revisor]`, `[ai-integration-tester]` e `[ai-releaser]`
+  executados por `openhands`.
+
+### Validação executada (1.1.0)
+
+| Verificação | Comando | Resultado |
+| --- | --- | --- |
+| Testes | `pytest -q` | 246 passaram, 0 falharam |
+| Cobertura | `pytest -q --cov=. --cov-fail-under=85` | 92,77% (piso de 85% atingido) |
+| Ruff | `ruff check .` (0.17.8) | todas as verificações passaram |
+| mypy | `mypy --ignore-missing-imports Torx_Chat/torx_chat.py Torx_Coder` (2.5.0) | 6 arquivos, sem problemas |
+| Bandit | `bandit -r Torx_Chat/torx_chat.py Torx_Coder --severity-level medium` | 0 achados |
+| Sintaxe | `python -m compileall -q Torx_Chat/torx_chat.py Torx_Coder` | aprovado |
+| Auditoria de dependências | `pip-audit -r requirements.txt` | nenhuma vulnerabilidade conhecida |
+| Build do launcher | `gcc -O2 -Wall -Wextra -o TorxApp Run.c` | sem avisos; binário idêntico ao versionado (SHA-256 `5503653…`) |
+
+A validação foi executada em Python 3.13.15 em um virtualenv limpo criado a partir de
+`requirements.txt`.
+
+### Estado de CI em `main`
+
+Dos 22 checks do commit `ff86514`, 19 passaram e 3 falharam por motivos estritamente de
+estilo, sem relação com o código do projeto:
+
+| Check | Causa real | Situação |
+| --- | --- | --- |
+| `actionlint` e `actions-workflow-validation` | `SC2129` do shellcheck em 10 workflows que escrevem em `GITHUB_STEP_SUMMARY` linha a linha | corrigido no pull request #27, ainda em rascunho |
+| `documentation-quality` | `MD013` — duas linhas do `README.md` acima de 120 colunas | corrigido no pull request #27, ainda em rascunho |
+
+Nenhum teste, gate de cobertura, análise estática de código, auditoria de dependências ou
+build falhou. O pull request #27 não foi mesclado por estar em estado de rascunho, e o AI
+Releaser não altera trabalho de outros agentes.
+
+### Commits incluídos (v1.0.0..v1.1.0)
+
+- `075580a` — [ai-bughunter] fix: rebuild the TorxApp launcher from Run.c (openhands)
+- `60f93aa` — [ai-bughunter] fix: keep the temporary nudge out of the agent history (openhands)
+- `3f8b53b` — [ai-bughunter] fix: parse the .env file the same way python-dotenv does (openhands)
+- `a4ca48c` — [ai-bughunter] fix: report real file differences and reuse listed paths (openhands)
+- `dbc2ddf` — [ai-bughunter] chore: sync ai-bughunter with main and keep both nudge fixes (openhands)
+- `da3dba8` — [ai-bughunter] fix: parse quoted .env values like python-dotenv (openhands)
+- `e73c792` — [ai-bughunter] fix: reject a Torx-Chat stream that ends without done (openhands)
+- `18b6706` — [ai-bughunter] fix: close the Torx-Chat stream when the request fails (openhands)
+- `9300c16` — Add Semgrep security analysis workflow (Alysson Antonio (toinho))
+- `568e069` — Add Gitleaks secret detection workflow (Alysson Antonio (toinho))
+- `6ea5824` — Add Python compatibility workflow (Alysson Antonio (toinho))
+- `4811b2d` — Add build and package validation workflow (Alysson Antonio (toinho))
+- `949f959` — [ai-bughunter] chore: sync ai-bughunter with main after the retry work (openhands)
+- `75242ec` — Add architecture dependency check workflow (Alysson Antonio (toinho))
+- `8c7e862` — Add dead code detection workflow (Alysson Antonio (toinho))
+- `cfe6688` — Add mutation testing workflow with mutmut (Alysson Antonio (toinho))
+- `13e1de1` — [ai-releaser] Record verified v1.0.0 publication status (#15) (Alysson Antonio (toinho))
+- `9498261` — [ai-bughunter] chore: sync ai-bughunter with main after the release v1.0.0 (openhands)
+- `79f6dd6` — Change workflow to Documentation Quality Check (Alysson Antonio (toinho))
+- `ddec929` — Add GitHub Actions workflow linter configuration (Alysson Antonio (toinho))
+- `c5c6780` — Add license compliance check workflow (Alysson Antonio (toinho))
+- `be09ec8` — Bump gitleaks/gitleaks-action from 2 to 3 (dependabot[bot])
+- `45d1244` — [ai-integration-tester] test: cover the Ollama wire contract and launcher/app seams (openhands)
+- `d7371b6` — Merge pull request #16 from JustAcoder617-NewAcc/dependabot/github_actions/gitleaks/gitleaks-action-3
+  (Alysson Antonio (toinho))
+- `496c8e3` — [ai-revisor] docs: sync tool count, launcher status and configuration defaults (openhands)
+- `d21343c` — Merge pull request #17 from JustAcoder617-NewAcc/ai-integration-tester (Alysson Antonio (toinho))
+- `46ecf3f` — Merge pull request #14 from JustAcoder617-NewAcc/ai-bughunter (Alysson Antonio (toinho))
+- `198805b` — Merge pull request #18 from JustAcoder617-NewAcc/ai-reviser (Alysson Antonio (toinho))
+- `26580bd` — [AI CTO] Add packaging metadata so the build workflow can build the project (openhands)
+- `a282c03` — [AI CTO] Fix dead code, mutation testing and C launcher input (openhands)
+- `cd096ec` — [AI CTO] Fix the documentation quality workflow and Markdown structure (openhands)
+- `20c669a` — [AI CTO] Fix the Actions linter and pin every action to a commit SHA (openhands)
+- `8da5d60` — [AI CTO] Update CTO documentation for run 4 (openhands)
+- `cd23d42` — mudança do modelo-base e refatoracoes pra novas features. (Alysson Antonio)
+- `ce2fb13` — [ai-revisor] docs: sync base model, agent streaming and system prompt behavior (openhands)
+- `3b3a9e4` — Merge pull request #20 from JustAcoder617-NewAcc/ai-reviser (Alysson Antonio (toinho))
+- `a4f7ba6` — [ai-bughunter] fix: restore agent system prompt and action nudge (openhands)
+- `bc23e59` — [ai-bughunter] fix: render the thinking separator and report corrupt chat streams (openhands)
+- `a11ada0` — [ai-bughunter] fix: type the coder BINDINGS against the Textual base class (openhands)
+- `f87cdc0` — Merge pull request #21 from JustAcoder617-NewAcc/ai-bughunter (Alysson Antonio (toinho))
+- `ddbe5e3` — [AI CTO] Sync ai-cto with main (gitleaks v3 pin, README/BACKLOG merge) (openhands)
+- `236d08b` — [ai-bughunter] fix: retry transient Ollama failures in Torx-Chat (openhands)
+- `6d2d809` — [ai-bughunter] fix: treat an empty configuration value as unset in both UIs (openhands)
+- `0ad6e4d` — [ai-bughunter] fix: stop reporting the POSIX ctime as the file creation date (openhands)
+- `a38807b` — [AI CTO] Recover CI gates and align agent context window (openhands)
+- `fab19bf` — Merge pull request #23 from JustAcoder617-NewAcc/ai-cto (Alysson Antonio (toinho))
+- `ff86514` — Merge pull request #22 from JustAcoder617-NewAcc/ai-bughunter (Alysson Antonio (toinho))
+
 ## v1.0.0 — 2026-12-31
 
 | Campo | Valor |
