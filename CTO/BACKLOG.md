@@ -1,6 +1,6 @@
 # Torx.ai — CTO Backlog
 
-Last updated: 2026-12-31 (run 4)
+Last updated: 2026-12-31 (run 5)
 
 Priority legend: P0 (critical) → P3 (nice to have).
 
@@ -45,8 +45,9 @@ Priority legend: P0 (critical) → P3 (nice to have).
   estavam marcados como `xfail` agora passam e um teste novo compara o binário
   versionado com uma compilação limpa do fonte.
 - (done) Histórico do Torx-Code crescia sem limite: `AgentCore` agora aplica um orçamento
-  de contexto (`AGENT_MAX_CONTEXT_CHARS`, padrão 60000), compactando resultados antigos
-  de ferramentas e descartando turnos antigos, nunca o turno atual.
+  de contexto (`AGENT_MAX_CONTEXT_CHARS`, derivado de `AGENT_NUM_CTX` — 9216 por padrão),
+  compactando resultados antigos de ferramentas e descartando turnos antigos, nunca o turno
+  atual.
 - (done) Histórico do Torx-Chat crescia sem limite: `TorxChatApp.trim_history()`
   (`CHAT_MAX_CONTEXT_CHARS`, padrão 24000) remove as trocas mais antigas.
 - (done) A instrução temporária de "nudge" era removida por índice; com o corte de
@@ -65,25 +66,29 @@ Priority legend: P0 (critical) → P3 (nice to have).
 - (done) O agente podia gastar todas as iterações repetindo a mesma chamada de ferramenta:
   a terceira chamada idêntica não é executada, o modelo recebe uma correção e, se insistir,
   a tarefa termina com uma mensagem explícita de loop detectado.
-- Torx-Chat não tem retentativa: uma falha temporária na requisição de streaming encerra a
-  resposta com erro. Reaproveitar a política do agente.
+- (done) Torx-Chat não tinha retentativa: uma falha temporária na requisição de streaming
+  encerrava a resposta com erro. `TorxChatApp._request_chat_with_retries()` agora repete
+  conexão recusada, timeout, HTTP 408/429/500/502/503/504 e stream interrompido até
+  `CHAT_MAX_RETRIES` vezes, com espera exponencial (`CHAT_RETRY_BACKOFF`); erros definitivos
+  falham na hora.
 
 ## P2
 
-- Mutation score em 44% (830 de 1884 mutantes mortos). A maioria dos sobreviventes está
-  em ramos de `core.py` (dotenv, mensagens de erro) que nenhum teste verifica. Antes de
-  fixar um piso, ampliar a seleção de testes do mutmut além de `tests/test_agent_core.py`.
+- Mutation score em 48% (1007 de 2097 mutantes mortos, último run completo registrado em
+  `CTO/STATUS.md`). A maioria dos sobreviventes está em ramos de `core.py` (dotenv, mensagens
+  de erro) que nenhum teste verifica. Antes de fixar um piso, ampliar a seleção de testes do
+  mutmut além de `tests/test_agent_core.py`.
 - Manter os SHAs fixados em `uses:` atualizados junto com o comentário `# vN`; o
   dependabot propõe a atualização com cooldown de 7 dias.
 - Padronizar `actions/checkout` e `actions/setup-python` em uma única major em todos
   os workflows: hoje há uma mistura pré-existente de v6 e v7 (preservada ao fixar os
   SHAs, para não misturar mudança de versão com mudança de segurança).
 - Raise coverage further in `Torx_Coder/tools.py` (90%) and `Torx_Coder/torx_coder.py`
-  (74%); total is 91% (`pytest --cov=.`). Target: exercise file operations and
+  (77%); total is 93% (`pytest --cov=.`). Target: exercise file operations and
   command-result formatting paths.
 - (done) Split `TorxApp` file/editor methods (`read_lines`, `tree_directory`, `compare_files`,
   `get_file_hash`, ...) into a focused module — the logic now lives in
-  `Torx_Coder/workspace.py` and `torx_coder.py` is ~755 lines.
+  `Torx_Coder/workspace.py` and `torx_coder.py` is ~958 lines.
 - (done) `ruff==0.17.8` e `mypy==2.5.0` fixados nos workflows de CI.
 - (done) A workflow `Coverage` agora falha abaixo de 85% (`--cov-fail-under=85`).
 - (done) Alinhar o orçamento de contexto do agente com o `num_ctx` do Ollama:
