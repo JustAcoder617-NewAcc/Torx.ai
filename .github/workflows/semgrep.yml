@@ -65,9 +65,11 @@ jobs:
       - name: Security Scan Summary
         if: always()
         run: |
-          echo "## Semgrep Security Analysis" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scanner: Semgrep" >> "$GITHUB_STEP_SUMMARY"
-          echo "Rulesets: Python, Security Audit, OWASP Top 10" >> "$GITHUB_STEP_SUMMARY"
-          echo "Execution completed. Check the job logs for findings." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Semgrep Security Analysis"
+            echo ""
+            echo "Repository: Torx.ai"
+            echo "Scanner: Semgrep"
+            echo "Rulesets: Python, Security Audit, OWASP Top 10"
+            echo "Execution completed. Check the job logs for findings."
+          } >> "$GITHUB_STEP_SUMMARY"

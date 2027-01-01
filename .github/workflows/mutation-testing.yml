@@ -54,11 +54,13 @@ jobs:
       - name: Generate mutation results
         if: always()
         run: |
-          echo "## Mutation Testing" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Target: Torx_Coder (see [mutmut] in setup.cfg)" >> "$GITHUB_STEP_SUMMARY"
-          echo "Tool: mutmut" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Mutation Testing"
+            echo ""
+            echo "Target: Torx_Coder (see [mutmut] in setup.cfg)"
+            echo "Tool: mutmut"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
           if command -v mutmut >/dev/null 2>&1; then
             mutmut results >> "$GITHUB_STEP_SUMMARY" 2>&1 || true

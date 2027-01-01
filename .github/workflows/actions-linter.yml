@@ -64,8 +64,10 @@ jobs:
       - name: Workflow Security Summary
         if: always()
         run: |
-          echo "## GitHub Actions Workflow Linter" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Repository: Torx.ai" >> "$GITHUB_STEP_SUMMARY"
-          echo "Checks: YAML syntax and GitHub Actions configuration" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review job logs for validation results." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## GitHub Actions Workflow Linter"
+            echo ""
+            echo "Repository: Torx.ai"
+            echo "Checks: YAML syntax and GitHub Actions configuration"
+            echo "Review job logs for validation results."
+          } >> "$GITHUB_STEP_SUMMARY"
