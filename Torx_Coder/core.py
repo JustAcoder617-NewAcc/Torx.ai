@@ -190,6 +190,8 @@ class AgentCore:
     CHARS_PER_TOKEN = 3
     CONTEXT_BUDGET_RATIO = 0.75
     MAX_CONTEXT_CHARS = int(NUM_CTX * CHARS_PER_TOKEN * CONTEXT_BUDGET_RATIO)
+    MAX_CONTEXT_CHARS = 60000
+    DEFAULT_NUM_CTX = 32768
     KEEP_RECENT_TOOL_RESULTS = 3
     MAX_RETRIES = 2
     RETRY_BACKOFF_SECONDS = 1.0
@@ -322,6 +324,8 @@ COMUNICAÇÃO E LIMITES
         max_retries=None,
         retry_backoff=None,
         num_ctx=None
+        num_ctx=None,
+        num_predict=None,
     ):
         _load_dotenv()
         env_model = os.getenv("AGENT_MODEL")
@@ -330,6 +334,11 @@ COMUNICAÇÃO E LIMITES
         self.tools = tools
         self.max_iterations = max_iterations
         self.temperature = temperature
+        self.system_prompt = (
+            system_prompt.strip()
+            if isinstance(system_prompt, str) and system_prompt.strip()
+            else None
+        )
         self.on_event = on_event
         self.timeout = timeout
         self.num_ctx = self._resolve_num_ctx(num_ctx)
@@ -338,6 +347,18 @@ COMUNICAÇÃO E LIMITES
         )
         self.max_retries = self._resolve_max_retries(max_retries)
         self.retry_backoff = self._resolve_retry_backoff(retry_backoff)
+        self.num_ctx = self._resolve_optional_int_env(
+            "OLLAMA_NUM_CTX",
+            num_ctx,
+            default=self.DEFAULT_NUM_CTX,
+            min_value=512,
+        )
+        self.num_predict = self._resolve_optional_int_env(
+            "OLLAMA_NUM_PREDICT",
+            num_predict,
+            default=None,
+            min_value=1,
+        )
         self.compacted_tool_results = 0
         self.dropped_turns = 0
         self.model_request_retries = 0
@@ -348,6 +369,8 @@ COMUNICAÇÃO E LIMITES
                 "content": system_prompt or self.DEFAULT_SYSTEM_PROMPT,
             }
         ]
+        self.messages = []
+        self._reset_messages()
 
         self.tool_definitions = [
             {
@@ -808,6 +831,36 @@ COMUNICAÇÃO E LIMITES
             for definition in self.tool_definitions
         }
 
+    @staticmethod
+    def _resolve_optional_int_env(env_name, explicit_value, default=None, min_value=1):
+        value = explicit_value
+
+        if value is None:
+            raw = os.getenv(env_name, "").strip()
+
+            if raw:
+                try:
+                    value = int(raw)
+                except ValueError as error:
+                    raise ValueError(
+                        f"{env_name} deve ser um número inteiro válido."
+                    ) from error
+            else:
+                value = default
+
+        if value is None:
+            return None
+
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(f"{env_name} precisa ser um inteiro.")
+
+        if value < min_value:
+            raise ValueError(
+                f"{env_name} deve ser maior ou igual a {min_value}."
+            )
+
+        return value
+
     @classmethod
     def _looks_like_unexecuted_action(cls, text):
         lowered = str(text).lower()
@@ -976,6 +1029,16 @@ COMUNICAÇÃO E LIMITES
 
     def reset(self):
         self.messages = self.messages[:1]
+    def _reset_messages(self):
+        self.messages = []
+        if self.system_prompt:
+            self.messages.append({
+                "role": "system",
+                "content": self.system_prompt,
+            })
+
+    def reset(self):
+        self._reset_messages()
 
     def request_model(self):
         """Pede a próxima mensagem ao modelo, repetindo falhas temporárias.
@@ -1012,6 +1075,13 @@ COMUNICAÇÃO E LIMITES
         )
 
     def _request_model_once(self):
+        options = {
+            "temperature": self.temperature,
+            "num_ctx": self.num_ctx,
+        }
+        if self.num_predict is not None:
+            options["num_predict"] = self.num_predict
+
         try:
             response = requests.post(
                 f"{self.base_url}/api/chat",
@@ -1024,6 +1094,7 @@ COMUNICAÇÃO E LIMITES
                         "temperature": self.temperature,
                         "num_ctx": self.num_ctx,
                     }
+                    "options": options,
                 },
                 timeout=self.timeout,
                 stream=True
@@ -1522,7 +1593,8 @@ COMUNICAÇÃO E LIMITES
             if done_reason == "length":
                 self.emit(
                     "warning",
-                    "O modelo atingiu o limite de tokens/contexto (done_reason='length')."
+                    "O modelo atingiu o limite de tokens/contexto "
+                    f"(done_reason='length', num_ctx={self.num_ctx})."
                 )
 
             # O modelo encerrou sem chamar ferramentas.
@@ -1544,6 +1616,15 @@ COMUNICAÇÃO E LIMITES
                     }
                     self.messages.append(nudge_message)
                     continue
+                if done_reason == "length":
+                    msg = (
+                        "Resposta ou raciocínio truncado por atingir o limite "
+                        f"de tokens (num_ctx={self.num_ctx}). Aumente "
+                        "OLLAMA_NUM_CTX no .env ou reduza o tamanho do "
+                        "contexto/raciocínio."
+                    )
+                    self.emit("warning", msg)
+                    return content.strip() or msg
 
                 reason_suffix = f" ({done_reason})" if done_reason else ""
                 if not content.strip():

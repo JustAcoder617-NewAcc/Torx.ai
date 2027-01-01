@@ -50,6 +50,29 @@ def get_int_env(name, default):
         ) from error
 
 
+def require_int_env(name, min_value=1):
+    raw = os.getenv(name)
+
+    if raw is None or not raw.strip():
+        raise ValueError(
+            f"{name} é obrigatório e deve estar definido no .env."
+        )
+
+    try:
+        value = int(raw.strip())
+    except ValueError as error:
+        raise ValueError(
+            f"{name} deve ser um número inteiro válido."
+        ) from error
+
+    if value < min_value:
+        raise ValueError(
+            f"{name} deve ser maior ou igual a {min_value}."
+        )
+
+    return value
+
+
 def get_float_env(name, default):
     raw = get_env(name, str(default))
 
@@ -296,6 +319,16 @@ class TorxApp(App):
             "TEMPERATURE", 0.2
         )
 
+        self.num_ctx = require_int_env(
+            "OLLAMA_NUM_CTX",
+            min_value=512
+        )
+
+        self.num_predict = require_int_env(
+            "OLLAMA_NUM_PREDICT",
+            min_value=1
+        )
+
         if self.max_iterations <= 0:
             raise ValueError(
                 "MAX_ITERATIONS deve ser positivo."
@@ -320,7 +353,9 @@ class TorxApp(App):
             max_iterations=self.max_iterations,
             temperature=self.temperature,
             system_prompt=self.system_prompt,
-            on_event=self.on_agent_event
+            on_event=self.on_agent_event,
+            num_ctx=self.num_ctx,
+            num_predict=self.num_predict,
         )
 
         self.busy = False
@@ -350,7 +385,9 @@ class TorxApp(App):
 
                 yield Static(
                     f"Provider: {self.provider}\n"
-                    f"Model: {self.model}",
+                    f"Model: {self.model}\n"
+                    f"Context: {self.num_ctx}\n"
+                    f"Predict: {self.num_predict}",
                     id="model-info",
                     classes="info"
                 )
@@ -418,6 +455,12 @@ class TorxApp(App):
 
         self.write_log(
             "SYSTEM",
+            f"Contexto: {self.num_ctx} | Max Predict: {self.num_predict}",
+            "cyan"
+        )
+
+        self.write_log(
+            "SYSTEM",
             f"Workspace: {self.workspace.root}",
             "dim"
         )
@@ -472,6 +515,37 @@ class TorxApp(App):
         if asyncio.iscoroutine(result):
             asyncio.create_task(result)
 
+    def _close_thinking_block(self):
+        """Encerra o bloco de pensamento atual convertendo-o para Markdown."""
+        if not self._thinking_started:
+            return
+
+        thinking_widget = self._thinking_widget
+        thinking_text = self._thinking_buffer
+        self._thinking_started = False
+        self._thinking_widget = None
+        self._thinking_buffer = ""
+        self._last_thinking_flush = 0.0
+
+        self.call_later(
+            self._replace_in_place_with_markdown,
+            thinking_widget,
+            thinking_text,
+            "thinking-md",
+        )
+
+    def _reset_stream_state(self):
+        """Reseta buffers e flags de streaming entre etapas ou turnos."""
+        self._stream_buffer = ""
+        self._stream_started = False
+        self._stream_widget = None
+        self._last_stream_flush = 0.0
+
+        self._thinking_buffer = ""
+        self._thinking_started = False
+        self._thinking_widget = None
+        self._last_thinking_flush = 0.0
+
     def write_log(self, author, message, style="white"):
         text = Text()
         text.append(f"\n{sanitize_text(author)} > ", style="bold " + style)
@@ -516,7 +590,7 @@ class TorxApp(App):
             pass
 
     # ========================================================
-    # THINKING STREAM (AO VIVO NO TOPO -> MARKDOWN NO LUGAR)
+    # THINKING STREAM (NOVO BLOCO EMBAIXO A CADA NOVA ETAPA)
     # ========================================================
 
     def handle_thinking_delta(self, content):
@@ -598,7 +672,7 @@ class TorxApp(App):
         self._last_stream_flush = 0.0
 
     # ========================================================
-    # ASSISTANT STREAM (MARKDOWN COM BATCHING)
+    # ASSISTANT STREAM (RESPOSTA DEFINITIVA)
     # ========================================================
 
     def handle_assistant_delta(self, content):
@@ -608,6 +682,10 @@ class TorxApp(App):
         log = self.query_one("#chat-log", VerticalScroll)
 
         if not self._stream_started:
+            had_thinking = self._thinking_started
+            if had_thinking:
+                self._close_thinking_block()
+
             self._stream_started = True
             self._stream_buffer = ""
             self._last_stream_flush = 0.0
@@ -657,6 +735,23 @@ class TorxApp(App):
         if event.kind in ("tool_start", "tool_end", "tool_error"):
             self._finish_thinking_block()
             self._finish_response_block()
+        if event.kind == "tool_start":
+            # Fecha o pensamento atual antes da ferramenta e prepara o
+            # próximo bloco de thinking para a próxima iteração logo abaixo.
+            self._close_thinking_block()
+            self._stream_started = False
+            self._stream_widget = None
+            self._stream_buffer = ""
+            self._last_stream_flush = 0.0
+
+        elif event.kind == "final":
+            # Garante que o pensamento pare assim que a resposta definitiva encerra.
+            self._close_thinking_block()
+            if self._stream_started and self._stream_widget is not None:
+                self._update_markdown_widget(
+                    self._stream_widget,
+                    self._stream_buffer,
+                )
 
         styles = {
             "thinking": ("TORX", "dim cyan"),
@@ -828,16 +923,7 @@ class TorxApp(App):
         )
 
         self.busy = True
-
-        self._stream_buffer = ""
-        self._stream_started = False
-        self._stream_widget = None
-        self._last_stream_flush = 0.0
-
-        self._thinking_buffer = ""
-        self._thinking_started = False
-        self._thinking_widget = None
-        self._last_thinking_flush = 0.0
+        self._reset_stream_state()
 
         self.set_status(
             "TORX IS THINKING...",
@@ -882,6 +968,8 @@ class TorxApp(App):
 
         except Exception as error:  # noqa: BLE001 - erro inesperado precisa ser exibido na UI
 
+            self._close_thinking_block()
+
             self.write_log(
                 "ERROR",
                 str(error),
@@ -896,16 +984,7 @@ class TorxApp(App):
         finally:
 
             self.busy = False
-
-            self._stream_buffer = ""
-            self._stream_started = False
-            self._stream_widget = None
-            self._last_stream_flush = 0.0
-
-            self._thinking_buffer = ""
-            self._thinking_started = False
-            self._thinking_widget = None
-            self._last_thinking_flush = 0.0
+            self._reset_stream_state()
 
             if self.is_running:
 
@@ -940,15 +1019,7 @@ class TorxApp(App):
             VerticalScroll
         ).remove_children()
 
-        self._stream_buffer = ""
-        self._stream_started = False
-        self._stream_widget = None
-        self._last_stream_flush = 0.0
-
-        self._thinking_buffer = ""
-        self._thinking_started = False
-        self._thinking_widget = None
-        self._last_thinking_flush = 0.0
+        self._reset_stream_state()
 
         self.write_log(
             "SYSTEM",
