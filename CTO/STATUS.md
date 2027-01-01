@@ -50,6 +50,14 @@ Not re-run this session (no change affected them): `mutmut run`, `python -m buil
 `twine check`, `pip-audit`, `yamllint` over the workflows. The workflow files, the
 packaging metadata and `requirements.txt` were not modified.
 
+## CI confirmation (GitHub, PR #27 head `f9a2357`)
+
+All 23 checks pass on the PR head: `actionlint`, `actions-workflow-validation`,
+`Analyze`, `CodeQL`, `architecture-dependency-check`, `audit`, `autofix`, `bandit`,
+`build-and-package`, `coverage`, `dead-code-analysis`, `documentation-quality`,
+`gitleaks-secret-detection`, `license-compliance`, `mutation-testing`, `mypy`, `ruff`,
+`semgrep-security`, `syntax-check`, `test` and `Python 3.11 / 3.12 / 3.13`.
+
 ## What changed this run
 
 1. **Torx-Chat: the model window is now explicit (P1).** `TorxChatApp` sends `num_ctx`
