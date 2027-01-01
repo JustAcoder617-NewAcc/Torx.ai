@@ -46,10 +46,17 @@ python -m build && twine check dist/*
   a blank line before and after.
 - Rebuild `TorxApp` after changing `Run.c`: `gcc -O2 -Wall -Wextra -o TorxApp Run.c`.
   `tests/test_integration.py` fails if the committed binary drifts from the source.
-- `AGENT_NUM_CTX` and `CHAT_NUM_CTX` must stay aligned with the `num_ctx` parameter of the
-  Modelfile each application uses; both context budgets are derived from them
-  (`num_ctx * 3 chars/token * 75%`). `tests/test_integration.py` fails if either default
-  drifts from its Modelfile or from `.env.example`.
+- `Torx_Coder/core.py` and `Torx_Coder/torx_coder.py` take **every** AI setting from the
+  root `.env` (`LLM_*`/`AGENT_*`/`OLLAMA_*`/`TEMPERATURE`/`MAX_ITERATIONS`); nothing has a
+  default in code. `load_config()` raises `ConfigError` when the file or any required
+  variable is missing, so a change that reintroduces a default is a regression.
+  `tests/conftest.py` provides a temporary `.env` (`torx_env`) plus `write_env()`.
+- The Torx-Code agent sends no system message: the model's Modelfile `SYSTEM` is used.
+  `AgentCore.messages` starts empty and `reset()` clears it.
+- `CHAT_NUM_CTX` must stay aligned with the `num_ctx` parameter of the chat Modelfile;
+  the chat history budget is derived from it (`num_ctx * 3 chars/token * 75%`).
+  `tests/test_integration.py` fails if that default drifts from its Modelfile or from
+  `.env.example`. The agent window comes from `OLLAMA_NUM_CTX` in the `.env`.
 - `AgentCore.chat()` removes the whole turn from the history when the task fails, and it
   finds the turn by message identity because context trimming shifts the indexes. Any new
   early `return`/`raise` inside `_run_task()` must keep that invariant.

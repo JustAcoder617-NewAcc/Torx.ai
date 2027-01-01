@@ -5,19 +5,30 @@ from unittest.mock import patch
 
 import pytest
 import requests
+from conftest import make_config, write_env
 
 from Torx_Coder import core
 from Torx_Coder.core import AgentCore
 
+CONFIG_FIELDS = (
+    "provider",
+    "model",
+    "name",
+    "base_url",
+    "temperature",
+    "num_ctx",
+    "num_predict",
+    "max_iterations",
+)
+
 
 def make_agent(tools=None, **kwargs):
-    max_iterations = kwargs.pop("max_iterations", 2)
+    overrides = {
+        key: kwargs.pop(key) for key in CONFIG_FIELDS if key in kwargs
+    }
     return AgentCore(
-        model="qwen2.5",
-        base_url="http://localhost:11434",
         tools=tools,
-        max_iterations=max_iterations,
-        temperature=0.2,
+        config=make_config(**overrides),
         **kwargs,
     )
 
@@ -71,29 +82,30 @@ def test_agent_core_attributes():
     assert agent.base_url == "http://localhost:11434"
     assert agent.max_iterations == 2
     assert agent.temperature == 0.2
-    assert len(agent.messages) == 1
-    assert agent.messages[0]["role"] == "system"
-    assert agent.messages[0]["content"] == AgentCore.DEFAULT_SYSTEM_PROMPT
+    assert agent.num_ctx == 4096
+    assert agent.num_predict == 2048
+    assert agent.messages == []
 
 
-def test_agent_uses_the_configured_system_prompt():
-    agent = make_agent(system_prompt="  prompt do projeto  ")
+def test_agent_does_not_inject_a_system_prompt():
+    """O system prompt é o do Modelfile do modelo; a aplicação não injeta um."""
 
-    assert agent.messages[0] == {
-        "role": "system",
-        "content": "  prompt do projeto  ",
-    }
+    agent = make_agent()
+
+    assert all(message["role"] != "system" for message in agent.messages)
 
 
 @patch.object(requests, "post")
-def test_request_model_sends_the_system_prompt_first(mock_post):
+def test_request_model_sends_only_the_conversation(mock_post):
     mock_post.return_value = _ok_response("ok")
 
-    agent = make_agent(system_prompt="prompt do projeto")
+    agent = make_agent()
+    agent.messages.append({"role": "user", "content": "oi"})
     agent.request_model()
 
-    messages = mock_post.call_args.kwargs["json"]["messages"]
-    assert messages[0] == {"role": "system", "content": "prompt do projeto"}
+    payload = mock_post.call_args.kwargs["json"]
+    assert payload["messages"] == [{"role": "user", "content": "oi"}]
+    assert payload["options"]["num_predict"] == agent.num_predict
 
 
 def test_tool_definitions():
@@ -305,19 +317,60 @@ def test_chat_runs_tool_and_feeds_result_back(mock_post):
     assert answer == "Arquivo criado."
     assert tools.calls == [("write_file", {"path": "app.py", "content": "x = 1"})]
     assert [m["role"] for m in agent.messages] == [
-        "system",
         "user",
         "assistant",
         "tool",
         "assistant",
     ]
-    tool_message = agent.messages[3]
+    tool_message = agent.messages[2]
     assert tool_message["tool_name"] == "write_file"
     assert tool_message["content"] == "Arquivo salvo: app.py"
     kinds = [event.kind for event in events]
     assert "tool_start" in kinds
     assert "tool_end" in kinds
     assert "final" in kinds
+
+
+@patch.object(requests, "post")
+def test_chat_keeps_every_tool_call_streamed_in_pieces(mock_post):
+    """O Ollama manda `tool_calls` em pedaços: nenhum pedido pode ser perdido."""
+
+    chunks = [
+        {"message": {"role": "assistant", "content": "Vou ler "}},
+        {
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"function": {"name": "read_file", "arguments": {"path": "a.py"}}}
+                ],
+            }
+        },
+        {
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"function": {"name": "read_file", "arguments": {"path": "b.py"}}}
+                ],
+            }
+        },
+    ]
+    stream = "".join(json.dumps(chunk) + "\n" for chunk in chunks)
+    mock_post.side_effect = [
+        mock_response(stream),
+        _ok_response("Pronto."),
+    ]
+
+    tools = FakeTools(result="conteudo")
+    agent = make_agent(tools=tools, max_iterations=4)
+
+    assert agent.chat("leia os dois") == "Pronto."
+    assert tools.calls == [
+        ("read_file", {"path": "a.py"}),
+        ("read_file", {"path": "b.py"}),
+    ]
+    assert agent.messages[1]["content"] == "Vou ler "
 
 
 @patch.object(requests, "post")
@@ -343,7 +396,7 @@ def test_chat_reports_invalid_arguments_to_model(mock_post):
         event.kind == "tool_error" and "JSON inválido" in event.message
         for event in events
     )
-    tool_message = agent.messages[3]
+    tool_message = agent.messages[2]
     assert tool_message["role"] == "tool"
     assert "JSON inválido" in tool_message["content"]
 
@@ -391,7 +444,7 @@ def test_chat_truncates_large_tool_results(mock_post):
     agent.MAX_TOOL_RESULT_CHARS = 10
     agent.chat("leia big.py")
 
-    tool_message = agent.messages[3]
+    tool_message = agent.messages[2]
     assert tool_message["content"].startswith("x" * 10)
     assert "Resultado truncado" in tool_message["content"]
 
@@ -496,12 +549,11 @@ def test_error_result_requires_error_prefix():
     assert not AgentCore._is_error_result("conteudo normal")
 
 
-def test_reset_keeps_only_system_message():
+def test_reset_clears_the_history():
     agent = make_agent()
     agent.messages.append({"role": "user", "content": "oi"})
     agent.reset()
-    assert len(agent.messages) == 1
-    assert agent.messages[0]["role"] == "system"
+    assert agent.messages == []
 
 
 @patch.object(requests, "post")
@@ -550,18 +602,14 @@ def test_summarize_arguments_truncates_non_string_values():
 @patch.object(requests, "post")
 def test_chat_runs_real_file_tools_end_to_end(mock_post, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("AGENT_MODEL", raising=False)
 
     from Torx_Coder.tools import Tools
     from Torx_Coder.workspace import Workspace
 
     tools = Tools(Workspace(tmp_path))
     agent = AgentCore(
-        model="qwen2.5",
-        base_url="http://localhost:11434",
         tools=tools,
-        max_iterations=6,
-        temperature=0.2,
+        config=make_config(max_iterations=6),
     )
 
     mock_post.side_effect = [
@@ -609,17 +657,13 @@ def test_chat_runs_real_file_tools_end_to_end(mock_post, tmp_path, monkeypatch):
 @patch.object(requests, "post")
 def test_chat_recovers_when_tool_reports_error(mock_post, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("AGENT_MODEL", raising=False)
 
     from Torx_Coder.tools import Tools
     from Torx_Coder.workspace import Workspace
 
     agent = AgentCore(
-        model="qwen2.5",
-        base_url="http://localhost:11434",
         tools=Tools(Workspace(tmp_path)),
-        max_iterations=4,
-        temperature=0.2,
+        config=make_config(max_iterations=4),
     )
 
     mock_post.side_effect = [
@@ -639,47 +683,87 @@ def test_chat_recovers_when_tool_reports_error(mock_post, tmp_path, monkeypatch)
 
     assert answer == "Arquivo ausente."
     assert any(event.kind == "tool_error" for event in events)
-    assert agent.messages[3]["content"] == "Erro: arquivo não encontrado."
+    assert agent.messages[2]["content"] == "Erro: arquivo não encontrado."
 
 
-def test_agent_ignores_env_file_from_the_workspace(tmp_path, monkeypatch):
+def test_load_config_ignores_the_env_file_of_the_workspace(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text(
         "AGENT_MODEL=modelo-do-workspace\n"
         "HTTP_PROXY=http://proxy.invalid:8080\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("AGENT_MODEL", raising=False)
     monkeypatch.delenv("HTTP_PROXY", raising=False)
 
-    agent = make_agent()
+    config = core.load_config()
 
-    assert agent.model == "qwen2.5"
+    assert config.model == "Torx-Coder:latest"
     assert os.environ.get("HTTP_PROXY") is None
 
 
-def test_agent_reads_model_from_the_application_env_file(tmp_path, monkeypatch):
-    env_file = tmp_path / "app.env"
-    env_file.write_text("AGENT_MODEL=modelo-do-app\n", encoding="utf-8")
-    monkeypatch.setattr(core, "ENV_PATH", env_file)
-    monkeypatch.delenv("AGENT_MODEL", raising=False)
+def test_load_config_reads_the_application_env_file(tmp_path):
+    env_file = write_env(tmp_path / "app.env", AGENT_MODEL="modelo-do-app")
 
-    try:
-        assert make_agent().model == "modelo-do-app"
-    finally:
-        os.environ.pop("AGENT_MODEL", None)
+    assert core.load_config(env_file).model == "modelo-do-app"
 
 
-def test_load_dotenv_reads_the_given_file(tmp_path, monkeypatch):
-    env_file = tmp_path / "custom.env"
-    env_file.write_text("TORX_TEST_DOTENV='valor'\n", encoding="utf-8")
-    monkeypatch.delenv("TORX_TEST_DOTENV", raising=False)
+def test_load_config_requires_the_env_file(tmp_path):
+    with pytest.raises(core.ConfigError, match="não encontrado"):
+        core.load_config(tmp_path / "ausente.env")
 
-    try:
-        core._load_dotenv(env_file)
-        assert os.environ["TORX_TEST_DOTENV"] == "valor"
-    finally:
-        os.environ.pop("TORX_TEST_DOTENV", None)
+
+def test_load_config_reports_every_missing_variable(tmp_path):
+    env_file = write_env(
+        tmp_path / "parcial.env", AGENT_MODEL=None, MAX_ITERATIONS=None
+    )
+
+    with pytest.raises(core.ConfigError) as error:
+        core.load_config(env_file)
+
+    assert "AGENT_MODEL" in str(error.value)
+    assert "MAX_ITERATIONS" in str(error.value)
+
+
+def test_load_config_rejects_an_empty_variable(tmp_path):
+    env_file = write_env(tmp_path / "vazio.env", OLLAMA_BASE_URL="   ")
+
+    with pytest.raises(core.ConfigError, match="OLLAMA_BASE_URL"):
+        core.load_config(env_file)
+
+
+def test_load_config_rejects_invalid_numbers(tmp_path):
+    cases = [
+        ("OLLAMA_NUM_CTX", "zero"),
+        ("OLLAMA_NUM_PREDICT", "muitos"),
+        ("MAX_ITERATIONS", "3.5"),
+        ("TEMPERATURE", "quente"),
+    ]
+
+    for name, value in cases:
+        env_file = write_env(tmp_path / f"{name}.env", **{name: value})
+
+        with pytest.raises(ValueError, match=name):
+            core.load_config(env_file)
+
+
+def test_load_config_rejects_a_non_ollama_provider(tmp_path):
+    env_file = write_env(tmp_path / "provedor.env", LLM_PROVIDER="openai")
+
+    with pytest.raises(RuntimeError, match="Provedor não suportado: openai"):
+        core.load_config(env_file)
+
+
+def test_load_config_accepts_num_predict_minus_one(tmp_path):
+    env_file = write_env(tmp_path / "sem-limite.env", OLLAMA_NUM_PREDICT="-1")
+
+    assert core.load_config(env_file).num_predict == -1
+
+
+def test_load_config_rejects_num_predict_below_minus_one(tmp_path):
+    env_file = write_env(tmp_path / "limite-invalido.env", OLLAMA_NUM_PREDICT="-2")
+
+    with pytest.raises(ValueError, match="OLLAMA_NUM_PREDICT"):
+        core.load_config(env_file)
 
 
 def test_explanation_that_mentions_a_python_file_is_not_an_action_promise():
@@ -751,88 +835,62 @@ def test_nudge_instruction_is_removed_from_history(mock_post):
 
 
 # ---------------------------------------------------------------------------
-# Orçamento de contexto (AGENT_MAX_CONTEXT_CHARS)
+# Orçamento de contexto e janela (OLLAMA_NUM_CTX / OLLAMA_NUM_PREDICT)
 # ---------------------------------------------------------------------------
 
 def _tool_message(content, tool_name="read_file"):
     return {"role": "tool", "tool_name": tool_name, "content": content}
 
 
-def test_context_budget_defaults_and_env_override(monkeypatch):
-    monkeypatch.delenv("AGENT_MAX_CONTEXT_CHARS", raising=False)
-    assert make_agent().max_context_chars == AgentCore.MAX_CONTEXT_CHARS
+def test_context_budget_is_derived_from_num_ctx():
+    agent = make_agent(num_ctx=16384)
 
-    monkeypatch.setenv("AGENT_MAX_CONTEXT_CHARS", "1500")
-    assert make_agent().max_context_chars == 1500
-
-    monkeypatch.setenv("AGENT_MAX_CONTEXT_CHARS", "abc")
-    with pytest.raises(ValueError, match="AGENT_MAX_CONTEXT_CHARS"):
-        make_agent()
-
-
-# ---------------------------------------------------------------------------
-# Janela de contexto (AGENT_NUM_CTX)
-# ---------------------------------------------------------------------------
-
-def test_num_ctx_defaults_to_the_shipped_model_window(monkeypatch):
-    monkeypatch.delenv("AGENT_NUM_CTX", raising=False)
-
-    agent = make_agent()
-
-    assert agent.num_ctx == AgentCore.NUM_CTX
     # O orçamento de histórico não pode passar do que a janela comporta: o
     # Ollama truncaria o prompt por conta própria.
+    assert agent.num_ctx == 16384
     assert agent.max_context_chars == int(
-        AgentCore.NUM_CTX * AgentCore.CHARS_PER_TOKEN * AgentCore.CONTEXT_BUDGET_RATIO
+        16384 * AgentCore.CHARS_PER_TOKEN * AgentCore.CONTEXT_BUDGET_RATIO
     )
 
 
-def test_num_ctx_env_scales_the_default_context_budget(monkeypatch):
-    monkeypatch.delenv("AGENT_MAX_CONTEXT_CHARS", raising=False)
-    monkeypatch.setenv("AGENT_NUM_CTX", "16384")
-
-    agent = make_agent()
-
-    assert agent.num_ctx == 16384
-    assert agent.max_context_chars > AgentCore.MAX_CONTEXT_CHARS
-
-
-def test_explicit_context_budget_wins_over_num_ctx(monkeypatch):
-    monkeypatch.delenv("AGENT_MAX_CONTEXT_CHARS", raising=False)
-    monkeypatch.setenv("AGENT_NUM_CTX", "16384")
-
-    agent = make_agent(max_context_chars=2000)
+def test_explicit_context_budget_wins_over_num_ctx():
+    agent = make_agent(num_ctx=16384, max_context_chars=2000)
 
     assert agent.max_context_chars == 2000
 
 
-def test_num_ctx_rejects_invalid_values(monkeypatch):
-    monkeypatch.setenv("AGENT_NUM_CTX", "zero")
-    with pytest.raises(ValueError, match="AGENT_NUM_CTX"):
-        make_agent()
+def test_num_ctx_and_num_predict_come_from_the_env(tmp_path):
+    env_file = write_env(
+        tmp_path / "app.env", OLLAMA_NUM_CTX="8192", OLLAMA_NUM_PREDICT="512"
+    )
 
-    monkeypatch.delenv("AGENT_NUM_CTX", raising=False)
+    config = core.load_config(env_file)
 
-    with pytest.raises(ValueError, match="positivo"):
-        make_agent(num_ctx=0)
+    assert config.num_ctx == 8192
+    assert config.num_predict == 512
+
+
+def test_num_ctx_rejects_invalid_values():
+    with pytest.raises(ValueError, match="OLLAMA_NUM_CTX"):
+        make_config(num_ctx=0)
 
     with pytest.raises(TypeError):
-        make_agent(num_ctx="4096")
+        make_config(num_ctx="4096")
 
 
 @patch.object(requests, "post")
-def test_num_ctx_is_sent_to_the_model(mock_post):
+def test_num_ctx_and_num_predict_are_sent_to_the_model(mock_post):
     mock_post.return_value = _ok_response()
 
-    make_agent().chat("oi")
+    agent = make_agent(num_ctx=8192, num_predict=512)
+    agent.chat("oi")
 
-    payload = mock_post.call_args.kwargs["json"]
-    assert payload["options"]["num_ctx"] == AgentCore.NUM_CTX
+    options = mock_post.call_args.kwargs["json"]["options"]
+    assert options["num_ctx"] == 8192
+    assert options["num_predict"] == 512
 
 
-def test_context_budget_rejects_invalid_explicit_values(monkeypatch):
-    monkeypatch.delenv("AGENT_MAX_CONTEXT_CHARS", raising=False)
-
+def test_context_budget_rejects_invalid_explicit_values():
     with pytest.raises(ValueError, match="positivo"):
         make_agent(max_context_chars=0)
 
@@ -912,9 +970,8 @@ def test_context_budget_drops_old_turns_and_keeps_the_current_one():
 
     assert agent.apply_context_budget() >= 1
     assert agent.dropped_turns == 1
-    assert agent.messages[0]["role"] == "system"
-    assert [m["role"] for m in agent.messages[1:]] == ["user", "assistant"]
-    assert agent.messages[1]["content"] == "tarefa atual"
+    assert [m["role"] for m in agent.messages] == ["user", "assistant"]
+    assert agent.messages[0]["content"] == "tarefa atual"
 
 
 def test_context_budget_never_drops_the_current_turn():
@@ -925,7 +982,7 @@ def test_context_budget_never_drops_the_current_turn():
     agent.max_context_chars = 100
     agent.apply_context_budget()
 
-    assert [m["role"] for m in agent.messages] == ["system", "user", "tool"]
+    assert [m["role"] for m in agent.messages] == ["user", "tool"]
 
 
 def test_context_budget_is_a_noop_below_the_limit():
@@ -964,7 +1021,7 @@ def test_chat_compacts_history_when_it_exceeds_the_budget(mock_post):
     # O resultado mais recente continua completo para o próximo passo.
     assert agent.messages[-1]["role"] == "tool"
     assert agent.messages[-1]["content"] == "x" * 400
-    assert agent.messages[0]["role"] == "system"
+    assert agent.messages[0] == {"role": "user", "content": "liste tudo"}
 
 
 @patch.object(requests, "post")
@@ -994,7 +1051,7 @@ def test_nudge_instruction_is_removed_even_after_context_trimming(mock_post):
 
     assert agent.chat("crie algo") == "Feito."
     assert agent.dropped_turns == 1
-    assert agent.messages[0]["role"] == "system"
+    assert agent.messages[0]["role"] == "user"
     assert all(
         AgentCore._NUDGE_INSTRUCTION not in str(message.get("content", ""))
         for message in agent.messages
@@ -1021,7 +1078,7 @@ def test_nudge_instruction_is_removed_when_the_request_fails(mock_post):
     )
     # O turno inteiro sai do histórico: o pedido ficaria sem resposta e o
     # modelo seguinte responderia aos dois pedidos.
-    assert [message["role"] for message in agent.messages] == ["system"]
+    assert agent.messages == []
 
 
 @patch.object(requests, "post")
@@ -1051,7 +1108,7 @@ def test_failed_task_after_a_tool_call_drops_the_whole_turn(mock_post):
     with pytest.raises(RuntimeError, match="Falha ao conectar"):
         agent.chat("liste os arquivos")
 
-    assert [message["role"] for message in agent.messages] == ["system"]
+    assert agent.messages == []
     assert tools.calls == [("list_files", {})]
 
 
@@ -1070,11 +1127,10 @@ def test_failed_task_keeps_previous_completed_turns(mock_post):
         agent.chat("segunda tarefa")
 
     assert [message["role"] for message in agent.messages] == [
-        "system",
         "user",
         "assistant",
     ]
-    assert agent.messages[1]["content"] == "primeira tarefa"
+    assert agent.messages[0]["content"] == "primeira tarefa"
 
     assert all(
         "segunda tarefa" not in str(message.get("content", ""))
@@ -1109,26 +1165,21 @@ def test_failed_turn_is_rolled_back_after_context_trimming(mock_post):
         "tarefa atual" not in str(message.get("content", ""))
         for message in agent.messages
     )
-    assert agent.messages[0]["role"] == "system"
+    # O turno que falhou sai do histórico mesmo depois do corte de contexto.
+    assert agent.messages == []
 
 
-def test_load_dotenv_accepts_a_utf8_bom(tmp_path, monkeypatch):
+def test_read_env_file_accepts_a_utf8_bom(tmp_path):
     env_file = tmp_path / "bom.env"
     env_file.write_bytes(b"\xef\xbb\xbfTORX_TEST_BOM=valor\n")
-    monkeypatch.delenv("TORX_TEST_BOM", raising=False)
 
-    try:
-        core._load_dotenv(env_file)
+    values = core._read_env_file(env_file)
 
-        assert os.environ["TORX_TEST_BOM"] == "valor"
-        assert "\ufeffTORX_TEST_BOM" not in os.environ
-    finally:
-        os.environ.pop("TORX_TEST_BOM", None)
+    assert values["TORX_TEST_BOM"] == "valor"
+    assert "\ufeffTORX_TEST_BOM" not in values
 
 
-def test_load_dotenv_accepts_export_prefix_and_inline_comments(
-    tmp_path, monkeypatch
-):
+def test_read_env_file_accepts_export_prefix_and_inline_comments(tmp_path):
     env_file = tmp_path / "shell.env"
     env_file.write_text(
         "export TORX_TEST_EXPORT=modelo:1b\t# tag removida\n"
@@ -1136,31 +1187,22 @@ def test_load_dotenv_accepts_export_prefix_and_inline_comments(
         "TORX_TEST_HASH=abc#123\n",
         encoding="utf-8",
     )
-    names = ["TORX_TEST_EXPORT", "TORX_TEST_INLINE", "TORX_TEST_HASH"]
-    for name in names:
-        monkeypatch.delenv(name, raising=False)
 
-    try:
-        core._load_dotenv(env_file)
+    values = core._read_env_file(env_file)
 
-        assert os.environ["TORX_TEST_EXPORT"] == "modelo:1b"
-        assert os.environ["TORX_TEST_INLINE"] == "Torx.ai:latest"
-        # "#" sem espaço antes faz parte do valor.
-        assert os.environ["TORX_TEST_HASH"] == "abc#123"
-        assert "export TORX_TEST_EXPORT" not in os.environ
-    finally:
-        for name in names:
-            os.environ.pop(name, None)
+    assert values["TORX_TEST_EXPORT"] == "modelo:1b"
+    assert values["TORX_TEST_INLINE"] == "Torx.ai:latest"
+    # "#" sem espaço antes faz parte do valor.
+    assert values["TORX_TEST_HASH"] == "abc#123"
+    assert "export TORX_TEST_EXPORT" not in values
 
 
-def test_load_dotenv_ignores_an_undecodable_file(tmp_path, monkeypatch):
+def test_read_env_file_rejects_an_undecodable_file(tmp_path):
     env_file = tmp_path / "utf16.env"
     env_file.write_bytes("TORX_TEST_BROKEN=valor\n".encode("utf-16"))
-    monkeypatch.delenv("TORX_TEST_BROKEN", raising=False)
 
-    core._load_dotenv(env_file)
-
-    assert "TORX_TEST_BROKEN" not in os.environ
+    with pytest.raises(core.ConfigError, match="ler"):
+        core._read_env_file(env_file)
 
 
 def _parse_env_value(raw_line):
@@ -1196,39 +1238,29 @@ def test_env_parser_matches_python_dotenv_quoting():
         assert _parse_env_value(sample) == expected, sample
 
 
-def test_load_dotenv_drops_quotes_before_an_inline_comment(tmp_path, monkeypatch):
+def test_read_env_file_drops_quotes_before_an_inline_comment(tmp_path):
     env_file = tmp_path / "quoted.env"
     env_file.write_text(
         'AGENT_MODEL="qwen2.5-coder:3b"  # modelo do agente\n'
         "export MODEL_QUOTED='Torx.ai:latest'\t# tag fixa\n",
         encoding="utf-8",
     )
-    monkeypatch.delenv("AGENT_MODEL", raising=False)
-    monkeypatch.delenv("MODEL_QUOTED", raising=False)
 
-    try:
-        core._load_dotenv(env_file)
+    values = core._read_env_file(env_file)
 
-        assert os.environ["AGENT_MODEL"] == "qwen2.5-coder:3b"
-        assert os.environ["MODEL_QUOTED"] == "Torx.ai:latest"
-    finally:
-        os.environ.pop("AGENT_MODEL", None)
-        os.environ.pop("MODEL_QUOTED", None)
+    assert values["AGENT_MODEL"] == "qwen2.5-coder:3b"
+    assert values["MODEL_QUOTED"] == "Torx.ai:latest"
 
 
-def test_agent_model_ignores_quotes_and_trailing_comment(tmp_path, monkeypatch):
+def test_load_config_ignores_quotes_and_trailing_comment(tmp_path):
     env_file = tmp_path / "app.env"
     env_file.write_text(
         'AGENT_MODEL="modelo-do-app"  # comentario\n', encoding="utf-8"
     )
-    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    values = core._read_env_file(env_file)
+    full = write_env(tmp_path / "completo.env", AGENT_MODEL=values["AGENT_MODEL"])
 
-    try:
-        core._load_dotenv(env_file)
-
-        assert make_agent().model == "modelo-do-app"
-    finally:
-        os.environ.pop("AGENT_MODEL", None)
+    assert core.load_config(full).model == "modelo-do-app"
 
 # ---------------------------------------------------------------------------
 # Repetição de falhas temporárias (AGENT_MAX_RETRIES / AGENT_RETRY_BACKOFF)
@@ -1325,38 +1357,22 @@ def test_chat_survives_a_transient_model_failure(mock_post):
     assert mock_post.call_count == 2
 
 
-def test_retry_settings_default_and_env_override(monkeypatch):
-    monkeypatch.delenv("AGENT_MAX_RETRIES", raising=False)
-    monkeypatch.delenv("AGENT_RETRY_BACKOFF", raising=False)
-
+def test_retry_settings_default_and_override():
     agent = make_agent()
     assert agent.max_retries == AgentCore.MAX_RETRIES
     assert agent.retry_backoff == AgentCore.RETRY_BACKOFF_SECONDS
 
-    monkeypatch.setenv("AGENT_MAX_RETRIES", "4")
-    monkeypatch.setenv("AGENT_RETRY_BACKOFF", "0.25")
-
-    configured = make_agent()
+    configured = make_agent(max_retries=4, retry_backoff=0.25)
     assert configured.max_retries == 4
     assert configured.retry_backoff == 0.25
 
 
-def test_retry_settings_reject_invalid_values(monkeypatch):
-    with pytest.raises(ValueError, match="AGENT_MAX_RETRIES"):
-        monkeypatch.setenv("AGENT_MAX_RETRIES", "muitas")
-        make_agent()
-
-    monkeypatch.delenv("AGENT_MAX_RETRIES")
+def test_retry_settings_reject_invalid_values():
     with pytest.raises(TypeError):
         make_agent(max_retries="2")
     with pytest.raises(ValueError):
         make_agent(max_retries=-1)
 
-    with pytest.raises(ValueError, match="AGENT_RETRY_BACKOFF"):
-        monkeypatch.setenv("AGENT_RETRY_BACKOFF", "rapido")
-        make_agent()
-
-    monkeypatch.delenv("AGENT_RETRY_BACKOFF")
     with pytest.raises(TypeError):
         make_agent(retry_backoff="1")
     with pytest.raises(ValueError):

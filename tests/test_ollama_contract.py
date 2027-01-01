@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
+from conftest import make_config
 
 from Torx_Chat.torx_chat import TorxChatApp
 from Torx_Coder.core import AgentCore
@@ -28,20 +29,18 @@ CONFIG_VARS = [
     "LLM_PROVIDER",
     "LLM_MODEL",
     "AGENT_MODEL",
+    "AGENT_NAME",
     "OLLAMA_BASE_URL",
     "CHATBOT_NAME",
-    "AGENT_SYSTEM_PROMPT",
     "AGENT_SYSTEM_PROMPT_CHATBOT",
     "AGENT_SYSTEM_PROMPT_CHABOT",
     "TEMPERATURE",
     "MAX_TOKENS",
     "MAX_ITERATIONS",
-    "AGENT_MAX_CONTEXT_CHARS",
-    "AGENT_NUM_CTX",
+    "OLLAMA_NUM_CTX",
+    "OLLAMA_NUM_PREDICT",
     "CHAT_NUM_CTX",
     "CHAT_MAX_CONTEXT_CHARS",
-    "AGENT_MAX_RETRIES",
-    "AGENT_RETRY_BACKOFF",
     "CHAT_MAX_RETRIES",
     "CHAT_RETRY_BACKOFF",
 ]
@@ -187,10 +186,14 @@ def _captured(app, monkeypatch):
 
 def _agent(tmp_path, base_url, **kwargs):
     workspace = Workspace(tmp_path)
+    overrides = {
+        key: kwargs.pop(key)
+        for key in ("max_iterations", "temperature", "num_ctx", "num_predict")
+        if key in kwargs
+    }
     return AgentCore(
-        model="qwen2.5-coder:3b",
-        base_url=base_url,
         tools=Tools(workspace),
+        config=make_config(base_url=base_url, model="qwen2.5-coder:3b", **overrides),
         **kwargs,
     )
 
@@ -322,7 +325,8 @@ def test_coder_runs_the_tool_loop_over_http(tmp_path, monkeypatch):
     assert first_payload["model"] == agent.model
     assert first_payload["options"] == {
         "temperature": 0.2,
-        "num_ctx": AgentCore.NUM_CTX,
+        "num_ctx": agent.num_ctx,
+        "num_predict": agent.num_predict,
     }
     assert len(first_payload["tools"]) == len(agent.tool_definitions)
 

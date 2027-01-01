@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from conftest import write_env
+
 from Torx_Coder import core
 from Torx_Coder.core import AgentCore
 
@@ -50,33 +52,36 @@ def _env_example_values():
 # Modelfile / .env.example / codigo: os numeros precisam concordar
 # ---------------------------------------------------------------------------
 
-def test_agent_num_ctx_matches_the_coder_modelfile():
+def test_env_example_configures_the_agent_window():
+    """A janela e o limite de geracao do agente vem do .env, sem padrao no codigo."""
+
     values = _env_example_values()
+    config = core.load_config(ENV_EXAMPLE)
 
-    assert _modelfile_parameter(CODER_MODELFILE, "num_ctx") == int(
-        values["AGENT_NUM_CTX"]
-    )
-    assert int(values["AGENT_NUM_CTX"]) == AgentCore.NUM_CTX
+    assert config.num_ctx == int(values["OLLAMA_NUM_CTX"])
+    assert config.num_predict == int(values["OLLAMA_NUM_PREDICT"])
+    # O Modelfile do agente continua declarando a janela de fabrica do modelo.
+    assert _modelfile_parameter(CODER_MODELFILE, "num_ctx") > 0
 
 
-def test_shared_temperature_matches_both_modelfiles():
+def test_shared_temperature_comes_from_the_env():
     values = _env_example_values()
+    config = core.load_config(ENV_EXAMPLE)
 
-    assert float(values["TEMPERATURE"]) == _modelfile_parameter(
-        CHAT_MODELFILE, "temperature"
-    )
-    assert float(values["TEMPERATURE"]) == _modelfile_parameter(
-        CODER_MODELFILE, "temperature"
-    )
+    assert config.temperature == float(values["TEMPERATURE"])
+    # Os Modelfiles continuam declarando a temperatura de fabrica do modelo.
+    assert _modelfile_parameter(CHAT_MODELFILE, "temperature") is not None
+    assert _modelfile_parameter(CODER_MODELFILE, "temperature") is not None
 
 
 def test_agent_context_budget_fits_the_agent_window():
-    values = _env_example_values()
-    budget_chars = int(values["AGENT_MAX_CONTEXT_CHARS"])
-    window_tokens = int(values["AGENT_NUM_CTX"])
+    config = core.load_config(ENV_EXAMPLE)
+    budget_chars = int(
+        config.num_ctx * AgentCore.CHARS_PER_TOKEN * AgentCore.CONTEXT_BUDGET_RATIO
+    )
     budget_tokens = budget_chars / AgentCore.CHARS_PER_TOKEN
 
-    assert budget_tokens <= window_tokens
+    assert budget_tokens <= config.num_ctx
 
 
 @pytest.mark.xfail(
@@ -189,34 +194,25 @@ def test_launcher_maps_a_missing_module_to_a_failure(tmp_path):
 # Os dois carregadores de .env precisam concordar no arquivo versionado
 # ---------------------------------------------------------------------------
 
-def test_both_env_loaders_agree_on_the_shipped_example(tmp_path):
-    """O `.env.example` precisa valer o mesmo nas duas aplicacoes."""
+def test_both_env_loaders_agree_on_the_shipped_example():
+    """O leitor do Torx-Code precisa ver o mesmo `.env.example` do python-dotenv."""
 
-    from dotenv import load_dotenv
+    from dotenv import dotenv_values
 
-    path = tmp_path / ".env.example"
-    path.write_text(ENV_EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    from_core = core._read_env_file(ENV_EXAMPLE)
+    from_dotenv = {
+        key: value
+        for key, value in dotenv_values(ENV_EXAMPLE).items()
+        if value is not None
+    }
 
-    saved = dict(os.environ)
-    try:
-        os.environ.clear()
-        load_dotenv(path, override=False)
-        from_dotenv = dict(os.environ)
-
-        os.environ.clear()
-        core._load_dotenv(path)
-        from_core = dict(os.environ)
-    finally:
-        os.environ.clear()
-        os.environ.update(saved)
-
-    assert from_dotenv == from_core
-    assert from_dotenv["LLM_MODEL"] == "qwen2.5:3b"
-    assert from_dotenv["AGENT_MODEL"] == "qwen2.5-coder:3b"
+    assert from_core == from_dotenv
+    assert from_core["LLM_MODEL"] == "Torx.ai:latest"
+    assert from_core["AGENT_MODEL"] == "Torx-Coder:latest"
 
 
-def test_coder_reads_a_nested_env_only_without_a_root_env(tmp_path):
-    """Documentado no README: `Torx_Coder/.env` so vale sem `.env` na raiz."""
+def test_coder_reads_only_the_root_env_file(tmp_path):
+    """Um `Torx_Coder/.env` nao substitui o `.env` da raiz."""
 
     repo = tmp_path / "repo"
     (repo / "Torx_Coder").mkdir(parents=True)
@@ -231,21 +227,26 @@ def test_coder_reads_a_nested_env_only_without_a_root_env(tmp_path):
         "print(TorxApp().model)"
     )
 
-    def resolved_model():
-        result = subprocess.run(
+    def run_probe():
+        return subprocess.run(
             [sys.executable, "-c", probe],
             cwd=repo,
             capture_output=True,
             text=True,
             timeout=120,
-            check=True,
+            check=False,
         )
-        return result.stdout.strip().splitlines()[-1]
 
     (repo / "Torx_Coder" / ".env").write_text(
         "AGENT_MODEL=nested:1b\n", encoding="utf-8"
     )
-    assert resolved_model() == "nested:1b"
+    nested_only = run_probe()
 
-    (repo / ".env").write_text("AGENT_MODEL=root:2b\n", encoding="utf-8")
-    assert resolved_model() == "root:2b"
+    assert nested_only.returncode != 0
+    assert "não encontrado" in nested_only.stderr
+
+    write_env(repo / ".env", AGENT_MODEL="root:2b")
+    rooted = run_probe()
+
+    assert rooted.returncode == 0
+    assert rooted.stdout.strip().splitlines()[-1] == "root:2b"

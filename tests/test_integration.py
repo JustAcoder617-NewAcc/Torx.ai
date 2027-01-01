@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import write_env
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,14 +45,18 @@ CONFIG_VARS = [
     "LLM_PROVIDER",
     "LLM_MODEL",
     "AGENT_MODEL",
+    "AGENT_NAME",
     "OLLAMA_BASE_URL",
     "CHATBOT_NAME",
-    "AGENT_SYSTEM_PROMPT",
     "AGENT_SYSTEM_PROMPT_CHATBOT",
     "AGENT_SYSTEM_PROMPT_CHABOT",
     "TEMPERATURE",
     "MAX_TOKENS",
     "MAX_ITERATIONS",
+    "OLLAMA_NUM_CTX",
+    "OLLAMA_NUM_PREDICT",
+    "CHAT_NUM_CTX",
+    "CHAT_MAX_CONTEXT_CHARS",
     "CHAT_MAX_RETRIES",
     "CHAT_RETRY_BACKOFF",
 ]
@@ -86,18 +91,16 @@ def _modelfile_from(path):
 
 
 def _read_source_env_names():
-    sources = [
-        CHAT_SCRIPT,
-        ROOT / "Torx_Coder" / "core.py",
-        CODER_MODULE,
-    ]
+    from Torx_Coder import core
+
     pattern = re.compile(
         r'(?:get_env|get_int_env|get_float_env|getenv)\(\s*"([A-Z0-9_]+)"'
     )
     names = set()
-    for source in sources:
-        for match in pattern.finditer(source.read_text(encoding="utf-8")):
-            names.add(match.group(1))
+    for match in pattern.finditer(CHAT_SCRIPT.read_text(encoding="utf-8")):
+        names.add(match.group(1))
+    # O Torx-Code lê as variáveis pelo mapa de campos do AgentConfig.
+    names.update(core.REQUIRED_ENV_VARS)
     return names
 
 
@@ -301,14 +304,16 @@ def test_run_c_matches_documented_commands():
 # Shared configuration contract between Torx-Chat and Torx-Code
 # ---------------------------------------------------------------------------
 
-def test_both_apps_resolve_the_root_env_file():
+def test_both_apps_resolve_the_root_env_file(torx_env):
     from Torx_Chat import torx_chat
     from Torx_Coder import core, torx_coder
 
     assert torx_chat.ENV_PATH == ROOT / ".env"
-    assert core.ENV_PATH == ROOT / ".env"
-    # Torx-Code may fall back to Torx_Coder/.env when the root file is absent.
-    assert torx_coder.ENV_PATH in {ROOT / ".env", ROOT / "Torx_Coder" / ".env"}
+    # O Torx-Code resolve o .env por `core.ENV_PATH` (a suíte aponta para um
+    # arquivo temporário) e não tem fallback para `Torx_Coder/.env`.
+    assert core.ENV_PATH == torx_env
+    assert not hasattr(torx_coder, "ENV_PATH")
+    assert torx_coder.load_config is core.load_config
 
 
 def test_both_apps_share_the_default_base_url(monkeypatch):
@@ -321,31 +326,34 @@ def test_both_apps_share_the_default_base_url(monkeypatch):
     assert TorxApp().base_url == "http://localhost:11434"
 
 
-def test_both_apps_strip_trailing_slash_from_base_url(monkeypatch):
+def test_both_apps_strip_trailing_slash_from_base_url(monkeypatch, torx_env):
     from Torx_Chat.torx_chat import TorxChatApp
     from Torx_Coder.torx_coder import TorxApp
 
     _chat_env(monkeypatch, OLLAMA_BASE_URL="http://host:1234/")
+    write_env(torx_env, OLLAMA_BASE_URL="http://host:1234/")
 
     assert TorxChatApp().base_url == "http://host:1234"
     assert TorxApp().base_url == "http://host:1234"
 
 
-def test_both_apps_read_the_shared_temperature(monkeypatch):
+def test_both_apps_read_the_shared_temperature(monkeypatch, torx_env):
     from Torx_Chat.torx_chat import TorxChatApp
     from Torx_Coder.torx_coder import TorxApp
 
     _chat_env(monkeypatch, TEMPERATURE="0.5")
+    write_env(torx_env, TEMPERATURE="0.5")
 
     assert TorxChatApp().temperature == 0.5
     assert TorxApp().temperature == 0.5
 
 
-def test_both_apps_reject_non_ollama_provider(monkeypatch):
+def test_both_apps_reject_non_ollama_provider(monkeypatch, torx_env):
     from Torx_Chat.torx_chat import TorxChatApp
     from Torx_Coder.torx_coder import TorxApp
 
     _chat_env(monkeypatch, LLM_PROVIDER="openai")
+    write_env(torx_env, LLM_PROVIDER="openai")
 
     with pytest.raises(RuntimeError):
         TorxChatApp()
@@ -353,11 +361,12 @@ def test_both_apps_reject_non_ollama_provider(monkeypatch):
         TorxApp()
 
 
-def test_each_app_resolves_its_own_model_variable(monkeypatch):
+def test_each_app_resolves_its_own_model_variable(monkeypatch, torx_env):
     from Torx_Chat.torx_chat import TorxChatApp
     from Torx_Coder.torx_coder import TorxApp
 
     _chat_env(monkeypatch, LLM_MODEL="chat-model:1b", AGENT_MODEL="coder-model:2b")
+    write_env(torx_env, LLM_MODEL="chat-model:1b", AGENT_MODEL="coder-model:2b")
 
     assert TorxChatApp().model == "chat-model:1b"
     assert TorxApp().model == "coder-model:2b"
@@ -374,16 +383,18 @@ def test_modelfile_base_models_match_the_technology_matrix():
     assert _modelfile_from(CODER_MODELFILE) == "lfm3"
 
 
-def test_coder_default_model_is_documented_next_to_the_modelfile_base(monkeypatch):
+def test_coder_has_no_default_model_in_the_code(monkeypatch, tmp_path):
+    from Torx_Coder import core
     from Torx_Coder.torx_coder import TorxApp
 
-    _clear_config_env(monkeypatch)
-    default_model = TorxApp().model
-    readme = README.read_text(encoding="utf-8")
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "ausente.env")
 
-    assert default_model == "qwen2.5-coder:3b"
+    with pytest.raises(core.ConfigError, match="não encontrado"):
+        TorxApp()
+
+    readme = README.read_text(encoding="utf-8")
     assert _modelfile_from(CODER_MODELFILE) in readme
-    assert default_model in readme
+    assert "AGENT_MODEL" in readme
 
 
 def test_readme_documents_every_configuration_variable():
@@ -401,13 +412,15 @@ def test_readme_only_documents_variables_the_code_reads():
         "LLM_PROVIDER",
         "LLM_MODEL",
         "AGENT_MODEL",
+        "AGENT_NAME",
         "OLLAMA_BASE_URL",
         "CHATBOT_NAME",
         "AGENT_SYSTEM_PROMPT_CHATBOT",
         "AGENT_SYSTEM_PROMPT_CHABOT",
-        "AGENT_SYSTEM_PROMPT",
         "TEMPERATURE",
         "MAX_TOKENS",
+        "OLLAMA_NUM_CTX",
+        "OLLAMA_NUM_PREDICT",
         "MAX_ITERATIONS",
     }
 
@@ -464,6 +477,7 @@ def test_launcher_reaches_the_real_applications(launcher, tmp_path, choice):
     app_root = tmp_path / "app"
     app_root.mkdir()
     _copied_app_tree(app_root)
+    write_env(app_root / ".env", LLM_PROVIDER="openai")
 
     binary = app_root / "TorxApp"
     shutil.copy2(launcher, binary)
@@ -480,6 +494,31 @@ def test_launcher_reaches_the_real_applications(launcher, tmp_path, choice):
     assert result.returncode == 1
     assert "Erro de configuração" in result.stderr
     assert "Provedor não suportado: openai" in result.stderr
+    assert "No module named" not in result.stderr
+
+
+@pytest.mark.parametrize("choice", ["1", "2"])
+def test_launcher_reports_a_missing_env_file(launcher, tmp_path, choice):
+    """Sem `.env`, as duas aplicações precisam falhar com erro de configuração."""
+
+    app_root = tmp_path / "app"
+    app_root.mkdir()
+    _copied_app_tree(app_root)
+
+    binary = app_root / "TorxApp"
+    shutil.copy2(launcher, binary)
+
+    result = subprocess.run(
+        [str(binary), choice],
+        text=True,
+        capture_output=True,
+        env=_real_app_env(),
+        cwd=str(app_root),
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "Erro de configuração" in result.stderr
     assert "No module named" not in result.stderr
 
 
@@ -522,19 +561,22 @@ def test_readme_documents_every_variable_of_the_example_file():
     assert missing == []
 
 
-def test_env_example_models_match_the_modelfiles():
+def test_env_example_models_match_the_models_built_in_the_readme():
     values = _env_example_values()
+    readme = README.read_text(encoding="utf-8")
 
-    assert values["LLM_MODEL"] == _modelfile_from(CHAT_MODELFILE)
-    # AGENT_MODEL aponta para o modelo base do agente baixado no README, não
-    # para o Torx-Coder criado a partir do Modelfile.
-    assert values["AGENT_MODEL"] == "qwen2.5-coder:3b"
+    # O exemplo aponta para os modelos Torx criados a partir dos Modelfiles.
+    assert values["LLM_MODEL"] == "Torx.ai:latest"
+    assert values["AGENT_MODEL"] == "Torx-Coder:latest"
+    assert _modelfile_from(CHAT_MODELFILE) in readme
+    assert _modelfile_from(CODER_MODELFILE) in readme
 
 
 def test_env_example_configures_both_apps(monkeypatch, tmp_path):
     """O arquivo de exemplo precisa iniciar as duas aplicações sem ajustes."""
 
     from Torx_Chat.torx_chat import TorxChatApp
+    from Torx_Coder import core
     from Torx_Coder.torx_coder import TorxApp
 
     values = _env_example_values()
@@ -545,6 +587,9 @@ def test_env_example_configures_both_apps(monkeypatch, tmp_path):
     for key, value in values.items():
         monkeypatch.setenv(key, value)
 
+    env_path = tmp_path / ".env"
+    env_path.write_text(ENV_EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(core, "ENV_PATH", env_path)
     monkeypatch.chdir(tmp_path)
 
     chat = TorxChatApp()
@@ -552,6 +597,7 @@ def test_env_example_configures_both_apps(monkeypatch, tmp_path):
 
     assert chat.model == values["LLM_MODEL"]
     assert coder.model == values["AGENT_MODEL"]
+    assert coder.agent_name == values["AGENT_NAME"]
     assert chat.base_url == coder.base_url == values["OLLAMA_BASE_URL"]
     assert chat.temperature == coder.temperature == float(values["TEMPERATURE"])
     assert chat.max_tokens == int(values["MAX_TOKENS"])
@@ -560,9 +606,10 @@ def test_env_example_configures_both_apps(monkeypatch, tmp_path):
     assert chat.system_prompt == values["AGENT_SYSTEM_PROMPT_CHATBOT"]
     assert chat.num_ctx == int(values["CHAT_NUM_CTX"])
     assert chat.max_context_chars == int(values["CHAT_MAX_CONTEXT_CHARS"])
-    assert coder.agent.num_ctx == int(values["AGENT_NUM_CTX"])
-    assert coder.agent.max_context_chars == int(values["AGENT_MAX_CONTEXT_CHARS"])
-    assert coder.system_prompt == values["AGENT_SYSTEM_PROMPT"]
+    assert coder.agent.num_ctx == int(values["OLLAMA_NUM_CTX"])
+    assert coder.agent.num_predict == int(values["OLLAMA_NUM_PREDICT"])
+    # O Torx-Code não usa system prompt próprio: usa o do Modelfile.
+    assert coder.agent.messages == []
 
 
 # ---------------------------------------------------------------------------
@@ -585,45 +632,50 @@ def _modelfile_num_ctx(path):
     return found
 
 
-def test_default_num_ctx_matches_the_shipped_modelfiles():
-    """O num_ctx padrão precisa acompanhar o Modelfile de cada aplicação.
+def test_chat_num_ctx_default_matches_the_shipped_modelfile():
+    """O num_ctx padrão do Torx-Chat precisa acompanhar o seu Modelfile.
 
     Antes esse valor era sincronizado à mão: quando o Modelfile mudava, o app
     continuava pedindo a janela antiga e o Ollama apara o prompt em silêncio.
     """
 
     from Torx_Chat.torx_chat import TorxChatApp
-    from Torx_Coder.core import AgentCore
 
     assert _modelfile_num_ctx(CHAT_MODELFILE) == TorxChatApp.NUM_CTX
-    assert _modelfile_num_ctx(CODER_MODELFILE) == AgentCore.NUM_CTX
 
 
-def test_context_budgets_stay_inside_the_requested_window():
+def test_agent_num_ctx_comes_from_the_env_file(torx_env):
+    """No Torx-Code não existe padrão no código: a janela vem do .env."""
+
+    from Torx_Coder.torx_coder import TorxApp
+
+    write_env(torx_env, OLLAMA_NUM_CTX="8192")
+
+    assert TorxApp().agent.num_ctx == 8192
+
+
+def test_context_budgets_stay_inside_the_requested_window(torx_env):
     """O orçamento de histórico não pode passar da janela pedida ao Ollama."""
 
     from Torx_Chat.torx_chat import TorxChatApp
-    from Torx_Coder.core import AgentCore
+    from Torx_Coder.torx_coder import TorxApp
 
-    for app, num_ctx in (
-        (TorxChatApp, TorxChatApp.NUM_CTX),
-        (AgentCore, AgentCore.NUM_CTX),
-    ):
-        window_chars = num_ctx * app.CHARS_PER_TOKEN
+    window_chars = TorxChatApp.NUM_CTX * TorxChatApp.CHARS_PER_TOKEN
+    assert TorxChatApp.MAX_CONTEXT_CHARS < window_chars
 
-        assert app.MAX_CONTEXT_CHARS < window_chars
+    agent = TorxApp().agent
+    assert agent.max_context_chars < agent.num_ctx * agent.CHARS_PER_TOKEN
 
 
 def test_env_example_num_ctx_matches_the_application_defaults():
     values = _env_example_values()
 
     from Torx_Chat.torx_chat import TorxChatApp
-    from Torx_Coder.core import AgentCore
 
-    assert int(values["AGENT_NUM_CTX"]) == AgentCore.NUM_CTX
     assert int(values["CHAT_NUM_CTX"]) == TorxChatApp.NUM_CTX
-    assert int(values["AGENT_MAX_CONTEXT_CHARS"]) == AgentCore.MAX_CONTEXT_CHARS
     assert int(values["CHAT_MAX_CONTEXT_CHARS"]) == TorxChatApp.MAX_CONTEXT_CHARS
+    assert int(values["OLLAMA_NUM_CTX"]) > 0
+    assert int(values["OLLAMA_NUM_PREDICT"]) >= -1
 
 
 # ---------------------------------------------------------------------------
