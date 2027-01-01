@@ -80,15 +80,17 @@ def test_agent_context_budget_fits_the_agent_window():
 
 
 @pytest.mark.xfail(
-    strict=True,
+    strict=False,
     reason=(
         "Lacuna conhecida (MEDIUM): CHAT_MAX_CONTEXT_CHARS=24000 caracteres "
         "equivale a ~8000 tokens pela propria estimativa do projeto "
         "(AgentCore.CHARS_PER_TOKEN=3), mas o Modelfile Torx_Configs declara "
         "num_ctx 2048 e o Torx-Chat nao envia num_ctx. O Torx-Code deriva o "
         "orcamento de num_ctx e envia num_ctx; o Torx-Chat nao faz nenhum dos "
-        "dois, entao o Ollama trunca o prompt em silencio. Remova este xfail "
-        "quando o orcamento do chat passar a caber na janela do modelo."
+        "dois, entao o Ollama trunca o prompt em silencio. A correcao esta em "
+        "curso no PR #27 (CHAT_NUM_CTX=2048, orcamento 4608); strict=False "
+        "para que o XPASS nao quebre o CI quando aquele PR entrar. Remova o "
+        "marcador junto com a correcao."
     ),
 )
 def test_chat_context_budget_fits_the_chat_window():
