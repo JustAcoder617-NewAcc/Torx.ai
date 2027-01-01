@@ -1,5 +1,6 @@
+# AVISO: É PRA DEIXAR O CÓDIGO PEGANDO VARS DO .ENV, NADA DEFINIDO DIRETO VIA VARIAVEIS.
+
 import json
-import os
 import sys
 import time
 from dataclasses import dataclass
@@ -12,6 +13,26 @@ import requests
 # deixaria o projeto sob edição sobrescrever AGENT_MODEL e injetar variáveis
 # arbitrárias no processo do agente, como HTTP_PROXY.
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+
+
+class ConfigError(RuntimeError):
+    """Configuração ausente ou ilegível: a aplicação não pode iniciar."""
+
+
+# Nome de cada campo da configuração no .env. É a única fonte de valores do
+# agente: nenhum campo tem padrão no código.
+ENV_VAR_NAMES = {
+    "provider": "LLM_PROVIDER",
+    "model": "AGENT_MODEL",
+    "name": "AGENT_NAME",
+    "base_url": "OLLAMA_BASE_URL",
+    "temperature": "TEMPERATURE",
+    "num_ctx": "OLLAMA_NUM_CTX",
+    "num_predict": "OLLAMA_NUM_PREDICT",
+    "max_iterations": "MAX_ITERATIONS",
+}
+
+REQUIRED_ENV_VARS = tuple(ENV_VAR_NAMES.values())
 
 
 _ENV_ESCAPES = {
@@ -126,25 +147,150 @@ def _parse_env_line(raw_line):
     return key, value
 
 
-def _load_dotenv(dotenv_path=None):
+def _read_env_file(dotenv_path=None):
+    """Lê o .env e devolve as variáveis encontradas, sem tocar em `os.environ`.
+
+    O .env é a única fonte de configuração do Torx-Code: um arquivo ausente ou
+    ilegível é erro de configuração, nunca motivo para seguir com valores
+    padrão do código.
+    """
+
     path = ENV_PATH if dotenv_path is None else Path(dotenv_path)
 
     try:
         # utf-8-sig: editores do Windows gravam .env com BOM e, sem removê-lo,
-        # a primeira chave viraria "\ufeffLLM_MODEL" e seria ignorada.
+        # a primeira chave viraria "\ufeffLLM_PROVIDER" e seria ignorada.
         with open(path, encoding="utf-8-sig") as env_file:
-            for raw_line in env_file:
-                assignment = _parse_env_line(raw_line)
+            raw_lines = env_file.readlines()
+    except FileNotFoundError as error:
+        raise ConfigError(
+            f"Arquivo .env não encontrado em {path}. "
+            "Copie .env.example para .env e preencha as variáveis."
+        ) from error
+    except (OSError, UnicodeDecodeError) as error:
+        raise ConfigError(f"Não foi possível ler {path}: {error}") from error
 
-                if assignment is None:
-                    continue
+    values = {}
 
-                key, value = assignment
+    for raw_line in raw_lines:
+        assignment = _parse_env_line(raw_line)
 
-                if key:
-                    os.environ.setdefault(key, value)
-    except (OSError, UnicodeDecodeError):
-        pass
+        if assignment is None:
+            continue
+
+        key, value = assignment
+
+        if key:
+            values[key] = value
+
+    return values
+
+
+def _env_int(values, name):
+    try:
+        return int(values[name].strip())
+    except ValueError as error:
+        raise ValueError(
+            f"{name} deve ser um número inteiro válido."
+        ) from error
+
+
+def _env_float(values, name):
+    try:
+        return float(values[name].strip())
+    except ValueError as error:
+        raise ValueError(
+            f"{name} deve ser um número válido."
+        ) from error
+
+
+@dataclass
+class AgentConfig:
+    """Configuração do agente, sempre lida do .env.
+
+    Nenhum campo tem valor padrão: quem instancia esta classe precisa fornecer
+    todos os valores, e `load_config()` é a única forma de obtê-los em
+    produção.
+    """
+
+    provider: str
+    model: str
+    name: str
+    base_url: str
+    temperature: float
+    num_ctx: int
+    num_predict: int
+    max_iterations: int
+
+    def __post_init__(self):
+        self.base_url = self.base_url.rstrip("/")
+
+        if self.provider != "ollama":
+            raise RuntimeError(f"Provedor não suportado: {self.provider}")
+
+        for field in ("model", "name", "base_url"):
+            value = getattr(self, field)
+
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"{ENV_VAR_NAMES[field]} não pode ficar vazio."
+                )
+
+        self._check_temperature()
+        self._check_int("num_ctx", minimum=1)
+        # O Ollama usa -1 em num_predict para "sem limite de tokens gerados".
+        self._check_int("num_predict", minimum=-1)
+        self._check_int("max_iterations", minimum=1)
+
+    def _check_temperature(self):
+        name = ENV_VAR_NAMES["temperature"]
+        value = self.temperature
+
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError(f"{name} deve ser um número válido.")
+
+        if not 0 <= value <= 2:
+            raise ValueError(f"{name} deve estar entre 0 e 2.")
+
+    def _check_int(self, field, minimum):
+        name = ENV_VAR_NAMES[field]
+        value = getattr(self, field)
+
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(f"{name} deve ser um número inteiro válido.")
+
+        if value < minimum:
+            raise ValueError(f"{name} deve ser maior ou igual a {minimum}.")
+
+
+def load_config(dotenv_path=None):
+    """Monta o `AgentConfig` a partir do .env.
+
+    Erro de configuração quando o arquivo não existe ou quando alguma variável
+    obrigatória está ausente, vazia ou inválida.
+    """
+
+    values = _read_env_file(dotenv_path)
+
+    missing = [
+        name for name in REQUIRED_ENV_VARS if not values.get(name, "").strip()
+    ]
+
+    if missing:
+        raise ConfigError(
+            "Variável(is) ausente(s) no .env: " + ", ".join(missing) + "."
+        )
+
+    return AgentConfig(
+        provider=values["LLM_PROVIDER"].strip().lower(),
+        model=values["AGENT_MODEL"].strip(),
+        name=values["AGENT_NAME"].strip(),
+        base_url=values["OLLAMA_BASE_URL"].strip(),
+        temperature=_env_float(values, "TEMPERATURE"),
+        num_ctx=_env_int(values, "OLLAMA_NUM_CTX"),
+        num_predict=_env_int(values, "OLLAMA_NUM_PREDICT"),
+        max_iterations=_env_int(values, "MAX_ITERATIONS"),
+    )
 
 
 def sanitize_text(value):
@@ -181,17 +327,10 @@ class AgentCore:
 
     MAX_TOOL_RESULT_CHARS = 12000
     MAX_PREVIEW_CHARS = 240
-    # Janela de contexto pedida ao Ollama em cada requisição. Sem num_ctx
-    # explícito o servidor usa o padrão do modelo (32768 em alguns modelos) e
-    # trunca o prompt por conta própria, sem o agente saber.
-    NUM_CTX = 4096
     # Estimativa conservadora de caracteres por token usada para derivar o
-    # orçamento de histórico a partir de num_ctx.
+    # orçamento de histórico a partir do OLLAMA_NUM_CTX do .env.
     CHARS_PER_TOKEN = 3
     CONTEXT_BUDGET_RATIO = 0.75
-    MAX_CONTEXT_CHARS = int(NUM_CTX * CHARS_PER_TOKEN * CONTEXT_BUDGET_RATIO)
-    MAX_CONTEXT_CHARS = 60000
-    DEFAULT_NUM_CTX = 32768
     KEEP_RECENT_TOOL_RESULTS = 3
     MAX_RETRIES = 2
     RETRY_BACKOFF_SECONDS = 1.0
@@ -204,70 +343,6 @@ class AgentCore:
         + " para economizar contexto: {size} caracteres. "
         "Repita a ferramenta ou releia o arquivo se precisar do conteúdo.]"
     )
-
-    DEFAULT_SYSTEM_PROMPT = """
-Você é o Torx-Coder, um agente autônomo de programação desenvolvido pela Torx Company.
-Você trabalha diretamente nos arquivos do workspace usando apenas as ferramentas disponíveis.
-Seu objetivo é entender o pedido, modificar o projeto com precisão e entregar código funcional.
-
-MÉTODO DE TRABALHO
-Siga esta sequência em toda tarefa de programação:
-1. Entenda o objetivo real do usuário e o contexto do projeto.
-2. Explore antes de editar: use list_files, list_directory, search_files e search_content para localizar o código relevante.
-3. Leia os arquivos envolvidos antes de alterá-los.
-4. Planeje a menor mudança capaz de resolver o problema, respeitando a arquitetura, os padrões e as dependências existentes.
-5. Implemente usando as ferramentas reais.
-6. Verifique o resultado: releia o trecho alterado e, em arquivos Python, use check_python.
-7. Corrija os erros encontrados antes de finalizar.
-8. Explique objetivamente o que foi alterado e verificado.
-
-ESCRITA DE CÓDIGO
-- Escreva código completo, correto e executável, sem pseudocódigo, placeholders, "..." ou trechos omitidos.
-- Preserve imports, estilo, nomes e convenções do projeto. Não refatore nada fora do escopo pedido.
-- Para criar um arquivo novo ou substituir o arquivo inteiro, use write_file com o conteúdo completo e a indentação correta.
-- Para alterar parte de um arquivo existente, prefira edit_file: copie old_string exatamente como aparece no arquivo, incluindo espaços e quebras de linha, com contexto suficiente para ser único, e informe new_string completa.
-- Nunca edite um arquivo sem tê-lo lido antes.
-- Inclua os imports e o código auxiliar necessários e trate erros e casos de borda de forma coerente.
-- Nunca escreva senhas, tokens ou chaves de API em arquivos.
-
-FERRAMENTAS DISPONÍVEIS
-- list_files(): lista os arquivos do workspace.
-- list_directory(path): lista arquivos e diretórios de um diretório.
-- tree_directory(path, max_depth): mostra a estrutura hierárquica do projeto.
-- read_file(path): lê o conteúdo de um arquivo.
-- read_lines(path, start, end): lê um intervalo de linhas de um arquivo.
-- search_files(query): busca arquivos pelo nome.
-- search_content(query, extensions): busca texto dentro dos arquivos.
-- inspect_file(path): mostra metadados de um arquivo.
-- get_file_info(path): mostra informações detalhadas de um arquivo.
-- get_file_hash(path): calcula o hash SHA-256 de um arquivo.
-- compare_files(path1, path2): compara dois arquivos.
-- count_lines(path): conta as linhas de um arquivo.
-- write_file(path, content): cria ou substitui um arquivo inteiro.
-- edit_file(path, old_string, new_string, replace_all): substitui um trecho exato por outro.
-- delete_file(path): remove um arquivo.
-- create_directory(path): cria um diretório.
-- rename_file(path, new_path): renomeia um arquivo.
-- copy_file(path, destination): copia um arquivo.
-- move_file(path, destination): move um arquivo.
-- check_python(path): verifica a sintaxe de um arquivo Python sem executá-lo.
-
-REGRAS DE USO DAS FERRAMENTAS
-- Use caminhos relativos à raiz do workspace.
-- Envie argumentos em JSON válido, seguindo os parâmetros de cada ferramenta.
-- Trate os resultados das ferramentas como fonte de verdade. Nunca diga que criou, editou ou removeu algo sem a confirmação da ferramenta.
-- Se uma ferramenta retornar erro, leia a mensagem, identifique a causa e corrija antes de concluir.
-- Um resultado antigo pode aparecer como "[Resultado omitido ...]" quando a conversa fica longa. Nesse caso, execute a ferramenta novamente para reler o conteúdo.
-- Não invente ferramentas, arquivos, caminhos ou resultados.
-
-COMUNICAÇÃO E LIMITES
-- Responda no idioma utilizado pelo usuário, de forma direta e técnica.
-- Se o pedido for apenas uma explicação ou dúvida, não altere arquivos.
-- Se o usuário pedir explicitamente um código ou exemplo na conversa, apresente o código; caso contrário, implemente nos arquivos.
-- Trabalhe somente dentro do workspace e não faça exclusões ou mudanças destrutivas fora do escopo pedido.
-- Ao final, informe os arquivos modificados e as verificações realizadas.
-- Se algo não puder ser concluído, diga claramente o que ficou pendente.
-"""
 
     # Promessas de ação que o modelo costuma escrever em vez de chamar a
     # ferramenta correspondente. O modelo responde no idioma do usuário, então
@@ -312,65 +387,36 @@ COMUNICAÇÃO E LIMITES
 
     def __init__(
         self,
-        model,
-        base_url,
         tools,
-        max_iterations=10,
-        temperature=0.2,
-        system_prompt=None,
+        config,
         on_event=None,
         timeout=180,
         max_context_chars=None,
         max_retries=None,
-        retry_backoff=None,
-        num_ctx=None
-        num_ctx=None,
-        num_predict=None,
+        retry_backoff=None
     ):
-        _load_dotenv()
-        env_model = os.getenv("AGENT_MODEL")
-        self.model = env_model.strip() if env_model and env_model.strip() else model
-        self.base_url = base_url.rstrip("/")
+        self.config = config
+        self.model = config.model
+        self.base_url = config.base_url.rstrip("/")
         self.tools = tools
-        self.max_iterations = max_iterations
-        self.temperature = temperature
-        self.system_prompt = (
-            system_prompt.strip()
-            if isinstance(system_prompt, str) and system_prompt.strip()
-            else None
-        )
+        self.max_iterations = config.max_iterations
+        self.temperature = config.temperature
         self.on_event = on_event
         self.timeout = timeout
-        self.num_ctx = self._resolve_num_ctx(num_ctx)
+        self.num_ctx = config.num_ctx
+        self.num_predict = config.num_predict
         self.max_context_chars = self._resolve_context_budget(
             max_context_chars, self.num_ctx
         )
         self.max_retries = self._resolve_max_retries(max_retries)
         self.retry_backoff = self._resolve_retry_backoff(retry_backoff)
-        self.num_ctx = self._resolve_optional_int_env(
-            "OLLAMA_NUM_CTX",
-            num_ctx,
-            default=self.DEFAULT_NUM_CTX,
-            min_value=512,
-        )
-        self.num_predict = self._resolve_optional_int_env(
-            "OLLAMA_NUM_PREDICT",
-            num_predict,
-            default=None,
-            min_value=1,
-        )
         self.compacted_tool_results = 0
         self.dropped_turns = 0
         self.model_request_retries = 0
         self._terminal_stream_open = False
-        self.messages = [
-            {
-                "role": "system",
-                "content": system_prompt or self.DEFAULT_SYSTEM_PROMPT,
-            }
-        ]
+        # O system prompt é o do próprio modelo (Modelfile); o agente não
+        # injeta um prompt próprio nem lê um do .env.
         self.messages = []
-        self._reset_messages()
 
         self.tool_definitions = [
             {
@@ -831,36 +877,6 @@ COMUNICAÇÃO E LIMITES
             for definition in self.tool_definitions
         }
 
-    @staticmethod
-    def _resolve_optional_int_env(env_name, explicit_value, default=None, min_value=1):
-        value = explicit_value
-
-        if value is None:
-            raw = os.getenv(env_name, "").strip()
-
-            if raw:
-                try:
-                    value = int(raw)
-                except ValueError as error:
-                    raise ValueError(
-                        f"{env_name} deve ser um número inteiro válido."
-                    ) from error
-            else:
-                value = default
-
-        if value is None:
-            return None
-
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(f"{env_name} precisa ser um inteiro.")
-
-        if value < min_value:
-            raise ValueError(
-                f"{env_name} deve ser maior ou igual a {min_value}."
-            )
-
-        return value
-
     @classmethod
     def _looks_like_unexecuted_action(cls, text):
         lowered = str(text).lower()
@@ -871,44 +887,9 @@ COMUNICAÇÃO E LIMITES
         return int(num_ctx * cls.CHARS_PER_TOKEN * cls.CONTEXT_BUDGET_RATIO)
 
     @classmethod
-    def _resolve_num_ctx(cls, num_ctx):
-        if num_ctx is None:
-            raw = os.getenv("AGENT_NUM_CTX", "").strip()
-
-            if not raw:
-                return cls.NUM_CTX
-
-            try:
-                num_ctx = int(raw)
-            except ValueError as error:
-                raise ValueError(
-                    "AGENT_NUM_CTX deve ser um número inteiro válido."
-                ) from error
-
-        if isinstance(num_ctx, bool) or not isinstance(num_ctx, int):
-            raise TypeError("num_ctx precisa ser um inteiro.")
-
-        if num_ctx <= 0:
-            raise ValueError("num_ctx precisa ser positivo.")
-
-        return num_ctx
-
-    @classmethod
-    def _resolve_context_budget(cls, max_context_chars, num_ctx=None):
+    def _resolve_context_budget(cls, max_context_chars, num_ctx):
         if max_context_chars is None:
-            raw = os.getenv("AGENT_MAX_CONTEXT_CHARS", "").strip()
-
-            if not raw:
-                return cls._default_context_budget(
-                    cls.NUM_CTX if num_ctx is None else num_ctx
-                )
-
-            try:
-                max_context_chars = int(raw)
-            except ValueError as error:
-                raise ValueError(
-                    "AGENT_MAX_CONTEXT_CHARS deve ser um número inteiro válido."
-                ) from error
+            return cls._default_context_budget(num_ctx)
 
         if isinstance(max_context_chars, bool) or not isinstance(
             max_context_chars, int
@@ -923,17 +904,7 @@ COMUNICAÇÃO E LIMITES
     @classmethod
     def _resolve_max_retries(cls, max_retries):
         if max_retries is None:
-            raw = os.getenv("AGENT_MAX_RETRIES", "").strip()
-
-            if not raw:
-                return cls.MAX_RETRIES
-
-            try:
-                max_retries = int(raw)
-            except ValueError as error:
-                raise ValueError(
-                    "AGENT_MAX_RETRIES deve ser um número inteiro válido."
-                ) from error
+            return cls.MAX_RETRIES
 
         if isinstance(max_retries, bool) or not isinstance(max_retries, int):
             raise TypeError("O número de tentativas precisa ser um inteiro.")
@@ -948,17 +919,7 @@ COMUNICAÇÃO E LIMITES
     @classmethod
     def _resolve_retry_backoff(cls, retry_backoff):
         if retry_backoff is None:
-            raw = os.getenv("AGENT_RETRY_BACKOFF", "").strip()
-
-            if not raw:
-                return cls.RETRY_BACKOFF_SECONDS
-
-            try:
-                retry_backoff = float(raw)
-            except ValueError as error:
-                raise ValueError(
-                    "AGENT_RETRY_BACKOFF deve ser um número válido."
-                ) from error
+            return cls.RETRY_BACKOFF_SECONDS
 
         if isinstance(retry_backoff, bool) or not isinstance(
             retry_backoff, (int, float)
@@ -1028,17 +989,7 @@ COMUNICAÇÃO E LIMITES
         print(f"{prefix} {event.message}", flush=True)
 
     def reset(self):
-        self.messages = self.messages[:1]
-    def _reset_messages(self):
         self.messages = []
-        if self.system_prompt:
-            self.messages.append({
-                "role": "system",
-                "content": self.system_prompt,
-            })
-
-    def reset(self):
-        self._reset_messages()
 
     def request_model(self):
         """Pede a próxima mensagem ao modelo, repetindo falhas temporárias.
@@ -1075,13 +1026,6 @@ COMUNICAÇÃO E LIMITES
         )
 
     def _request_model_once(self):
-        options = {
-            "temperature": self.temperature,
-            "num_ctx": self.num_ctx,
-        }
-        if self.num_predict is not None:
-            options["num_predict"] = self.num_predict
-
         try:
             response = requests.post(
                 f"{self.base_url}/api/chat",
@@ -1093,8 +1037,8 @@ COMUNICAÇÃO E LIMITES
                     "options": {
                         "temperature": self.temperature,
                         "num_ctx": self.num_ctx,
+                        "num_predict": self.num_predict,
                     }
-                    "options": options,
                 },
                 timeout=self.timeout,
                 stream=True
@@ -1211,11 +1155,13 @@ COMUNICAÇÃO E LIMITES
                     content_parts.append(content)
                     self.emit("assistant_delta", content)
 
-                # Preserva chamadas de ferramentas.
+                # Preserva chamadas de ferramentas. O stream pode entregar as
+                # chamadas em pedaços: sobrescrever a lista descartaria as
+                # chamadas recebidas nos pedaços anteriores.
                 incoming_tools = message.get("tool_calls")
 
                 if isinstance(incoming_tools, list) and incoming_tools:
-                    tool_calls = incoming_tools
+                    tool_calls.extend(incoming_tools)
 
         except requests.RequestException as error:
             raise _TransientModelError(
@@ -1599,6 +1545,17 @@ COMUNICAÇÃO E LIMITES
 
             # O modelo encerrou sem chamar ferramentas.
             if not tool_calls:
+                if done_reason == "length":
+                    truncated = (
+                        "Resposta truncada pelo limite de tokens "
+                        f"(num_ctx={self.num_ctx}). Aumente OLLAMA_NUM_CTX ou "
+                        "OLLAMA_NUM_PREDICT no .env, ou reduza o contexto "
+                        "enviado."
+                    )
+                    self.emit("warning", truncated)
+                    self.emit("final", f"Tarefa finalizada ({done_reason}).")
+                    return content.strip() or truncated
+
                 if (
                     nudge_count < 1
                     and iteration + 1 < self.max_iterations
@@ -1616,15 +1573,6 @@ COMUNICAÇÃO E LIMITES
                     }
                     self.messages.append(nudge_message)
                     continue
-                if done_reason == "length":
-                    msg = (
-                        "Resposta ou raciocínio truncado por atingir o limite "
-                        f"de tokens (num_ctx={self.num_ctx}). Aumente "
-                        "OLLAMA_NUM_CTX no .env ou reduza o tamanho do "
-                        "contexto/raciocínio."
-                    )
-                    self.emit("warning", msg)
-                    return content.strip() or msg
 
                 reason_suffix = f" ({done_reason})" if done_reason else ""
                 if not content.strip():

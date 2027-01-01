@@ -1,88 +1,20 @@
 #!/usr/bin/env python3
+# AVISO: É PRA DEIXAR O CÓDIGO PEGANDO VARS DO .ENV, NADA DEFINIDO DIRETO VIA VARIAVEIS.
 import asyncio
-import os
 import sys
 import threading
 import time
-from pathlib import Path
 from typing import ClassVar
 
-from dotenv import load_dotenv
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Footer, Header, Input, Markdown, Static
 
-from .core import AgentCore, AgentEvent, sanitize_text
+from .core import AgentCore, AgentEvent, load_config, sanitize_text
 from .tools import Tools
 from .workspace import Workspace
-
-# ============================================================
-# CONFIGURATION
-# ============================================================
-
-BASE_DIR = Path(__file__).resolve().parent
-
-ENV_PATH = BASE_DIR.parent / ".env"
-
-if not ENV_PATH.exists():
-    ENV_PATH = BASE_DIR / ".env"
-
-load_dotenv(ENV_PATH, override=False)
-
-
-def get_env(name, default=""):
-    # Valor vazio conta como não definido, igual ao AgentCore e ao README:
-    # `MAX_ITERATIONS=` no .env não pode derrubar a aplicação com um erro de
-    # configuração enquanto o agente usa o padrão para o mesmo caso.
-    return os.getenv(name, default).strip() or default
-
-
-def get_int_env(name, default):
-    raw = get_env(name, str(default))
-
-    try:
-        return int(raw)
-    except ValueError as error:
-        raise ValueError(
-            f"{name} deve ser um número inteiro válido."
-        ) from error
-
-
-def require_int_env(name, min_value=1):
-    raw = os.getenv(name)
-
-    if raw is None or not raw.strip():
-        raise ValueError(
-            f"{name} é obrigatório e deve estar definido no .env."
-        )
-
-    try:
-        value = int(raw.strip())
-    except ValueError as error:
-        raise ValueError(
-            f"{name} deve ser um número inteiro válido."
-        ) from error
-
-    if value < min_value:
-        raise ValueError(
-            f"{name} deve ser maior ou igual a {min_value}."
-        )
-
-    return value
-
-
-def get_float_env(name, default):
-    raw = get_env(name, str(default))
-
-    try:
-        return float(raw)
-    except ValueError as error:
-        raise ValueError(
-            f"{name} deve ser um número válido."
-        ) from error
-
 
 # ============================================================
 # APPLICATION
@@ -90,7 +22,6 @@ def get_float_env(name, default):
 
 class TorxApp(App):
 
-    TITLE = "TORX-CODER"
     SUB_TITLE = "Autonomous Coding Agent"
 
     CSS = """
@@ -283,79 +214,28 @@ class TorxApp(App):
         self._thinking_widget: Static | None = None
         self._last_thinking_flush = 0.0
 
-        self.provider = get_env(
-            "LLM_PROVIDER", "ollama"
-        ).lower()
+        # Toda a configuração vem do .env: `load_config()` falha quando o
+        # arquivo não existe ou quando alguma variável está ausente.
+        self.config = load_config()
 
-        if self.provider != "ollama":
-            raise RuntimeError(
-                f"Provedor não suportado: {self.provider}"
-            )
+        self.provider = self.config.provider
+        self.model = self.config.model
+        self.agent_name = self.config.name
+        self.base_url = self.config.base_url
+        self.max_iterations = self.config.max_iterations
+        self.temperature = self.config.temperature
+        self.num_ctx = self.config.num_ctx
+        self.num_predict = self.config.num_predict
 
-        self.model = get_env("AGENT_MODEL") or get_env(
-            "LLM_MODEL", "qwen2.5-coder:3b"
-        )
-
-        if not self.model:
-            raise ValueError(
-                "AGENT_MODEL não foi definido no .env."
-            )
-
-        self.base_url = get_env(
-            "OLLAMA_BASE_URL",
-            "http://localhost:11434"
-        ).rstrip("/")
-
-        if not self.base_url:
-            raise ValueError(
-                "OLLAMA_BASE_URL não foi definido no .env."
-            )
-
-        self.max_iterations = get_int_env(
-            "MAX_ITERATIONS", 10
-        )
-
-        self.temperature = get_float_env(
-            "TEMPERATURE", 0.2
-        )
-
-        self.num_ctx = require_int_env(
-            "OLLAMA_NUM_CTX",
-            min_value=512
-        )
-
-        self.num_predict = require_int_env(
-            "OLLAMA_NUM_PREDICT",
-            min_value=1
-        )
-
-        if self.max_iterations <= 0:
-            raise ValueError(
-                "MAX_ITERATIONS deve ser positivo."
-            )
-
-        if not 0 <= self.temperature <= 2:
-            raise ValueError(
-                "TEMPERATURE deve estar entre 0 e 2."
-            )
-
-        self.system_prompt = (
-            get_env("AGENT_SYSTEM_PROMPT") or None
-        )
+        self.title = self.agent_name
 
         self.workspace = Workspace()
         self.tools = Tools(self.workspace)
 
         self.agent = AgentCore(
-            model=self.model,
-            base_url=self.base_url,
             tools=self.tools,
-            max_iterations=self.max_iterations,
-            temperature=self.temperature,
-            system_prompt=self.system_prompt,
+            config=self.config,
             on_event=self.on_agent_event,
-            num_ctx=self.num_ctx,
-            num_predict=self.num_predict,
         )
 
         self.busy = False
@@ -374,7 +254,7 @@ class TorxApp(App):
             with Vertical(id="sidebar"):
 
                 yield Static(
-                    "◆ TORX-CODER",
+                    f"◆ {self.agent_name.upper()}",
                     id="brand"
                 )
 
@@ -682,20 +562,16 @@ class TorxApp(App):
         log = self.query_one("#chat-log", VerticalScroll)
 
         if not self._stream_started:
+            # Capturado antes do fechamento: o separador só aparece quando
+            # houve bloco de thinking renderizado logo antes da resposta.
             had_thinking = self._thinking_started
+
             if had_thinking:
                 self._close_thinking_block()
 
             self._stream_started = True
             self._stream_buffer = ""
             self._last_stream_flush = 0.0
-
-            # Capturado antes do reset: o separador só aparece quando houve
-            # bloco de thinking renderizado logo antes da resposta.
-            had_thinking = self._thinking_started
-
-            if had_thinking:
-                self._finish_thinking_block()
 
             prefix = Text()
             if had_thinking:

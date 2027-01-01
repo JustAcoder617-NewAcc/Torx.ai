@@ -1,8 +1,10 @@
 import asyncio
 
 import pytest
+from conftest import write_env
 from textual.widgets import Input, Static
 
+from Torx_Coder import core
 from Torx_Coder.core import AgentEvent
 from Torx_Coder.torx_coder import TorxApp
 
@@ -21,7 +23,7 @@ def test_clear_chat_is_blocked_while_busy(monkeypatch):
 
     asyncio.run(app.action_clear_chat())
 
-    assert len(app.agent.messages) == 2
+    assert len(app.agent.messages) == 1
     assert any("Aguarde" in message for _, message in logs)
 
 
@@ -53,32 +55,26 @@ def test_log_agent_event_formats_event_and_updates_status(monkeypatch):
     assert statuses == [("TORX IS WORKING...", "cyan")]
 
 
-def test_system_prompt_does_not_fall_back_to_chatbot_prompt(monkeypatch):
-    monkeypatch.delenv("AGENT_SYSTEM_PROMPT", raising=False)
-    monkeypatch.setenv("AGENT_SYSTEM_PROMPT_CHABOT", "prompt de chatbot")
+def test_agent_does_not_use_a_system_prompt_from_the_env(torx_env):
+    """O system prompt vem do Modelfile do modelo, não do .env."""
+
+    write_env(torx_env, AGENT_SYSTEM_PROMPT="prompt do projeto")
 
     app = TorxApp()
 
-    assert app.system_prompt is None
+    assert app.agent.messages == []
+    assert not hasattr(app, "system_prompt")
 
 
-def test_system_prompt_reads_agent_system_prompt(monkeypatch):
-    monkeypatch.setenv("AGENT_SYSTEM_PROMPT", "  prompt do agente  ")
-
-    app = TorxApp()
-
-    assert app.system_prompt == "prompt do agente"
-
-
-def test_invalid_temperature_raises_friendly_error(monkeypatch):
-    monkeypatch.setenv("TEMPERATURE", "abc")
+def test_invalid_temperature_raises_friendly_error(torx_env):
+    write_env(torx_env, TEMPERATURE="abc")
 
     with pytest.raises(ValueError, match="TEMPERATURE"):
         TorxApp()
 
 
-def test_out_of_range_temperature_is_rejected(monkeypatch):
-    monkeypatch.setenv("TEMPERATURE", "3")
+def test_out_of_range_temperature_is_rejected(torx_env):
+    write_env(torx_env, TEMPERATURE="3")
 
     with pytest.raises(ValueError, match="entre 0 e 2"):
         TorxApp()
@@ -217,29 +213,39 @@ def test_thinking_block_is_separated_from_the_answer(tmp_path, monkeypatch):
     assert any("TORX >" in text and "────" in text for text in texts)
 
 
-def test_empty_configuration_values_fall_back_to_the_documented_defaults(
-    monkeypatch, tmp_path
-):
-    monkeypatch.chdir(tmp_path)
-    for name in (
-        "LLM_PROVIDER",
-        "OLLAMA_BASE_URL",
-        "MAX_ITERATIONS",
-        "TEMPERATURE",
-        "AGENT_MODEL",
-        "LLM_MODEL",
-        "AGENT_SYSTEM_PROMPT",
-    ):
-        monkeypatch.setenv(name, "")
+def test_missing_env_file_is_a_configuration_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "ausente.env")
+
+    with pytest.raises(core.ConfigError, match="não encontrado"):
+        TorxApp()
+
+
+def test_empty_configuration_value_is_rejected(torx_env):
+    write_env(torx_env, AGENT_MODEL="")
+
+    with pytest.raises(core.ConfigError, match="AGENT_MODEL"):
+        TorxApp()
+
+
+def test_configuration_comes_from_the_env_file(torx_env):
+    write_env(
+        torx_env,
+        AGENT_MODEL="modelo-do-env:1b",
+        AGENT_NAME="Agente do Env",
+        MAX_ITERATIONS="7",
+        TEMPERATURE="0.3",
+        OLLAMA_NUM_CTX="8192",
+        OLLAMA_NUM_PREDICT="1024",
+    )
 
     app = TorxApp()
 
-    assert app.provider == "ollama"
-    assert app.base_url == "http://localhost:11434"
-    assert app.max_iterations == 10
-    assert app.temperature == 0.2
-    assert app.model == "qwen2.5-coder:3b"
-    assert app.system_prompt is None
+    assert app.model == "modelo-do-env:1b"
+    assert app.agent_name == "Agente do Env"
+    assert app.max_iterations == 7
+    assert app.temperature == 0.3
+    assert app.agent.num_ctx == 8192
+    assert app.agent.num_predict == 1024
 
 
 def test_each_model_response_gets_its_own_block(tmp_path, monkeypatch):

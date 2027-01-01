@@ -1,4 +1,5 @@
 import pytest
+from conftest import make_config
 
 from Torx_Coder.core import AgentCore
 from Torx_Coder.tools import Tools
@@ -217,9 +218,8 @@ def test_search_content_normalizes_extension_case_and_spaces(ws):
 
 def test_every_tool_declared_to_the_model_is_implemented(ws):
     agent = AgentCore(
-        model="qwen2.5",
-        base_url="http://localhost:11434",
         tools=Tools(ws),
+        config=make_config(),
     )
 
     missing = [
@@ -238,9 +238,8 @@ def test_every_declared_tool_executes_without_attribute_error(ws):
     tools = Tools(ws)
 
     agent = AgentCore(
-        model="qwen2.5",
-        base_url="http://localhost:11434",
         tools=tools,
+        config=make_config(),
     )
 
     arguments = {

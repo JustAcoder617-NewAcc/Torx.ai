@@ -133,7 +133,7 @@ Atualmente, o Torx utiliza:
 | Ollama | Execução local dos modelos de IA |
 | Qwen2.5 | Modelo de linguagem do chatbot (`qwen2.5:3b`) |
 | LFM3 | Modelo base do agente no Modelfile `Torx_Coder_Configs` (`lfm3`), usado por `Torx-Coder:latest` |
-| Qwen2.5-Coder | Modelo padrão do agente nas interfaces quando nem `AGENT_MODEL` nem `LLM_MODEL` são definidos (`qwen2.5-coder:3b`) |
+| Qwen2.5-Coder | Modelo base de código do ecossistema; o agente usa o modelo definido em `AGENT_MODEL` no `.env` |
 | Modelfile | Personalidade e parâmetros padrão dos modelos criados no Ollama |
 | Python 3 + Textual/Rich | Interface de terminal do Torx-Chat e do Torx-Code |
 | python-dotenv | Leitura das configurações do arquivo `.env` |
@@ -160,8 +160,8 @@ ollama pull lfm3
 ```
 
 O `qwen2.5:3b` é a base do chatbot e o `lfm3` é a base do Modelfile do agente (`Torx_Coder_Configs`), usada para criar
-o `Torx-Coder:latest` no passo 5. O `qwen2.5-coder:3b` é o modelo padrão das interfaces do Torx-Code, usado quando
-nem `AGENT_MODEL` nem `LLM_MODEL` são definidos.
+o `Torx-Coder:latest` no passo 5. O `qwen2.5-coder:3b` é o modelo base de código do ecossistema: o Torx-Code usa o
+modelo indicado em `AGENT_MODEL`, sem nenhum valor padrão no código.
 
 ### 3. Clone o repositório
 
@@ -208,33 +208,31 @@ cd ..
 ```
 
 > O passo 5 é opcional para as interfaces de terminal: elas chamam o modelo indicado em `LLM_MODEL` (Torx-Chat) e
-> `AGENT_MODEL` (Torx-Code), cujos padrões no `.env.example` são `qwen2.5:3b` e `qwen2.5-coder:3b` — os modelos base
-> baixados no passo 2. Para usar nas interfaces os modelos criados aqui, defina `LLM_MODEL=Torx.ai:latest` e
-> `AGENT_MODEL=Torx-Coder:latest` no `.env` do passo 6. Sem isso, os modelos criados só são usados com `ollama run`.
+> `AGENT_MODEL` (Torx-Code). O `.env.example` já aponta para os modelos criados aqui (`LLM_MODEL=Torx.ai:latest` e
+> `AGENT_MODEL=Torx-Coder:latest`); troque pelos modelos base do passo 2 se preferir. Sem os modelos criados, eles
+> só ficam disponíveis para `ollama run`.
 
 ### 6. Configure o arquivo `.env`
 
-Crie um arquivo `.env` na raiz do projeto. As aplicações leem esse arquivo: o Torx-Chat **não inicia sem** `LLM_MODEL`
-e `AGENT_SYSTEM_PROMPT_CHATBOT`, enquanto o Torx-Code usa os valores padrão da tabela quando o arquivo não existe. O
-Torx-Code também aceita um `.env` em `Torx_Coder/`, usado apenas quando o da raiz não existe.
+Crie um arquivo `.env` na raiz do projeto. As duas aplicações leem esse arquivo, e **o Torx-Code não tem nenhum
+valor padrão no código**: sem o `.env`, ou com qualquer variável obrigatória ausente, ele encerra com
+`Erro de configuração`. O Torx-Chat continua usando os padrões da tabela quando a variável não existe.
 
 ```bash
 LLM_PROVIDER=ollama
-LLM_MODEL=qwen2.5:3b
-AGENT_MODEL=qwen2.5-coder:3b
+LLM_MODEL=Torx.ai:latest
 OLLAMA_BASE_URL=http://localhost:11434
-CHATBOT_NAME=Torx AI
-AGENT_SYSTEM_PROMPT_CHATBOT=Você é o Torx, um assistente de IA local.
-AGENT_SYSTEM_PROMPT=Você é o Torx-Coder, agente de programação da Torx Company.
-TEMPERATURE=0.2
+CHATBOT_NAME=Torx
+AGENT_MODEL=Torx-Coder:latest
+AGENT_NAME=Torx-Coder
+AGENT_SYSTEM_PROMPT_CHATBOT=Você é o Torx, um Chatbot de IA da Torx company.
+TEMPERATURE=0.7
 MAX_TOKENS=2048
-MAX_ITERATIONS=10
-AGENT_NUM_CTX=4096
-AGENT_MAX_CONTEXT_CHARS=9216
+OLLAMA_NUM_CTX=32167
+OLLAMA_NUM_PREDICT=8162
+MAX_ITERATIONS=50
 CHAT_NUM_CTX=2048
 CHAT_MAX_CONTEXT_CHARS=4608
-AGENT_MAX_RETRIES=2
-AGENT_RETRY_BACKOFF=1.0
 CHAT_MAX_RETRIES=2
 CHAT_RETRY_BACKOFF=1.0
 ```
@@ -242,40 +240,34 @@ CHAT_RETRY_BACKOFF=1.0
 O arquivo `.env.example` versionado no repositório lista todas as variáveis com os valores padrão; copie-o
 (`cp .env.example .env`) e ajuste o que precisar.
 
-Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e
-usa o padrão da tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e
-`AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat) continuam exigindo um valor.
-Uma variável definida com valor vazio (`TEMPERATURE=`, `MAX_ITERATIONS=`) conta como não definida e usa o padrão da
-tabela, igual ao `AgentCore`; só as variáveis obrigatórias (`LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT` no Torx-Chat)
-continuam exigindo um valor.
+No Torx-Code, uma variável vazia (`TEMPERATURE=`) conta como ausente e também encerra a aplicação com erro. No
+Torx-Chat, uma variável vazia conta como não definida e usa o padrão da tabela, exceto as obrigatórias
+(`LLM_MODEL` e `AGENT_SYSTEM_PROMPT_CHATBOT`).
 
 | Variável | Usada por | Padrão | Observações |
 | --- | --- | --- | --- |
 | `LLM_PROVIDER` | Torx-Chat / Torx-Code | `ollama` | Qualquer valor diferente de `ollama` encerra a aplicação com erro. |
-| `LLM_MODEL` | Torx-Chat / Torx-Code | — | Obrigatória no Torx-Chat; no Torx-Code serve de fallback para `AGENT_MODEL`. |
-| `AGENT_MODEL` | Torx-Code | `qwen2.5-coder:3b` | Tem prioridade sobre `LLM_MODEL` no agente. |
+| `LLM_MODEL` | Torx-Chat | — | Obrigatória no Torx-Chat. O Torx-Code usa `AGENT_MODEL`. |
+| `AGENT_MODEL` | Torx-Code | — | Obrigatória. Modelo do agente; precisa existir no Ollama. |
+| `AGENT_NAME` | Torx-Code | — | Obrigatória. Nome do agente exibido na interface e nas respostas. |
 | `OLLAMA_BASE_URL` | Torx-Chat / Torx-Code | `http://localhost:11434` | URL da API do Ollama. |
 | `CHATBOT_NAME` | Torx-Chat | `Torx AI` | Nome exibido na interface e nas respostas. |
 | `AGENT_SYSTEM_PROMPT_CHATBOT` | Torx-Chat | — | System prompt do chatbot, enviado em todas as requisições. Obrigatória. |
 | `AGENT_SYSTEM_PROMPT_CHABOT` | Torx-Chat | — | Grafia legada aceita como fallback quando `AGENT_SYSTEM_PROMPT_CHATBOT` não existe. |
-| `AGENT_SYSTEM_PROMPT` | Torx-Code | — | System prompt do agente, enviado como mensagem de sistema na primeira posição do histórico. Quando não existe, o agente usa o prompt interno padrão. |
-| `TEMPERATURE` | Torx-Chat / Torx-Code | `0.7` / `0.2` | A mesma variável vale para as duas aplicações; os valores acima são os padrões usados quando ela não existe. Precisa estar entre 0 e 2. |
+| `TEMPERATURE` | Torx-Chat / Torx-Code | `0.7` (Chat) | Obrigatória no Torx-Code. A mesma variável vale para as duas aplicações; precisa estar entre 0 e 2. |
 | `MAX_TOKENS` | Torx-Chat | `2048` | Enviado como `num_predict`; precisa ser positivo. |
-| `MAX_ITERATIONS` | Torx-Code | `10` | Número máximo de iterações do loop do agente; precisa ser positivo. |
-| `AGENT_NUM_CTX` | Torx-Code | `4096` | Janela de contexto (`num_ctx`) enviada ao Ollama em cada requisição. Precisa acompanhar o `num_ctx` do modelo em uso; o padrão é o do `Torx_Coder_Configs` e mantém a memória baixa em máquinas de 8 GB. Precisa ser positivo. |
-| `AGENT_MAX_CONTEXT_CHARS` | Torx-Code | `9216` | Orçamento de caracteres do histórico enviado ao modelo. O padrão é derivado de `AGENT_NUM_CTX` (`num_ctx` × 3 caracteres por token × 75%), para o histórico nunca passar da janela do modelo e ser truncado pelo Ollama sem o agente saber. Ao ultrapassar, o agente compacta resultados antigos de ferramentas e descarta turnos antigos, nunca o turno atual; precisa ser positivo. |
-| `CHAT_NUM_CTX` | Torx-Chat | `2048` | Janela de contexto (`num_ctx`) enviada ao Ollama em cada requisição, igual ao `AGENT_NUM_CTX` do Torx-Code. O padrão é o `num_ctx` do `Torx_Configs` (Modelfile do Torx-Chat); ao aumentar a janela, aumente `CHAT_MAX_CONTEXT_CHARS` na mesma proporção. Precisa ser positivo. |
+| `OLLAMA_NUM_CTX` | Torx-Code | — | Obrigatória. Janela de contexto (`num_ctx`) enviada ao Ollama em cada requisição; precisa ser positiva. O orçamento de histórico do agente é derivado dela (`num_ctx` × 3 caracteres por token × 75%). |
+| `OLLAMA_NUM_PREDICT` | Torx-Code | — | Obrigatória. Limite de tokens gerados por resposta (`num_predict`); use `-1` para não limitar. |
+| `MAX_ITERATIONS` | Torx-Code | — | Obrigatória. Número máximo de iterações do loop do agente; precisa ser positivo. |
+| `CHAT_NUM_CTX` | Torx-Chat | `2048` | Janela de contexto (`num_ctx`) enviada ao Ollama em cada requisição. O padrão é o `num_ctx` do `Torx_Configs` (Modelfile do Torx-Chat); ao aumentar a janela, aumente `CHAT_MAX_CONTEXT_CHARS` na mesma proporção. Precisa ser positivo. |
 | `CHAT_MAX_CONTEXT_CHARS` | Torx-Chat | `4608` | Orçamento de caracteres da conversa (inclui o system prompt). O padrão é derivado de `CHAT_NUM_CTX` (`num_ctx` × 3 caracteres por token × 75%), para a conversa nunca passar da janela do modelo e ser aparada pelo Ollama sem o chat saber. Ao ultrapassar, as mensagens mais antigas são descartadas, preservando as duas últimas; precisa ser positivo. |
-| `AGENT_MAX_RETRIES` | Torx-Code | `2` | Quantas vezes uma requisição ao modelo é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
-| `AGENT_RETRY_BACKOFF` | Torx-Code | `1.0` | Espera em segundos antes da primeira retentativa; dobra a cada tentativa seguinte (`1.0`, `2.0`, ...). `0` desativa a espera, útil em testes; precisa ser numérico e não negativo. |
 | `CHAT_MAX_RETRIES` | Torx-Chat | `2` | Quantas vezes a requisição do chat é repetida depois de uma falha temporária (conexão recusada, timeout, HTTP 408/429/500/502/503/504, stream interrompido). Erros definitivos, como 404 de modelo inexistente, não são repetidos; precisa ser inteiro e não negativo. |
 | `CHAT_RETRY_BACKOFF` | Torx-Chat | `1.0` | Espera em segundos antes da primeira retentativa do chat; dobra a cada tentativa seguinte (`1.0`, `2.0`, ...). `0` desativa a espera, útil em testes; precisa ser numérico e não negativo. |
 
-> No Torx-Chat o system prompt vem do `.env` e é enviado em todas as requisições. No Torx-Code o `.env` define a
-> mensagem de sistema do histórico, que é enviada na primeira posição de cada requisição; sem `AGENT_SYSTEM_PROMPT`
-> vale o prompt interno do agente. O `SYSTEM` do Modelfile continua valendo como padrão do modelo quando a
-> requisição não envia mensagem de sistema. Os `PARAMETER` do Modelfile valem como padrão do modelo e só são
-> sobrescritos pelas `options` enviadas na requisição.
+> No Torx-Chat o system prompt vem do `.env` e é enviado em todas as requisições. No Torx-Code o system prompt é o
+> `SYSTEM` do Modelfile do modelo em uso (`Torx-Coder:latest`): o agente não injeta um prompt próprio nem lê um do
+> `.env`. Os `PARAMETER` do Modelfile valem como padrão do modelo e só são sobrescritos pelas `options`
+> (`temperature`, `num_ctx`, `num_predict`) enviadas na requisição.
 
 ### 7. Execute o Torx
 
@@ -330,13 +322,9 @@ pip install pytest
 python3 -m pytest -q
 ```
 
-> Os testes validam o comportamento padrão do agente, inclusive o modelo resolvido quando `AGENT_MODEL` não está
-> definido e a janela padrão de `AGENT_NUM_CTX`. Como `AgentCore` lê o `.env` da raiz, os valores desse arquivo
-> (passo 6) passam a valer no processo de teste e os casos que comparam com o padrão falham: com o `.env` copiado do
-> `.env.example`, falham quatro casos de `tests/test_agent_core.py` (`test_agent_core_attributes`,
-> `test_request_model_posts_and_returns`, `test_agent_ignores_env_file_from_the_workspace` e
-> `test_num_ctx_env_scales_the_default_context_budget`). Rode a suíte sem o `.env` da raiz ou sem `AGENT_MODEL`,
-> `AGENT_NUM_CTX` e `AGENT_MAX_CONTEXT_CHARS` definidos.
+> Os testes criam o próprio `.env` temporário (fixture `torx_env` em `tests/conftest.py`), então a suíte passa com
+> ou sem o `.env` da raiz. Os casos que verificam a configuração sobrescrevem esse arquivo com `write_env()`. O
+> `.env.example` é validado contra o código, contra o README e contra os Modelfiles.
 
 ---
 
