@@ -28,9 +28,9 @@ if the configuration format or the tool interface changes incompatibly.
 
 ## Candidate work (from `CTO/BACKLOG.md` and `CTO/PLAN.md`)
 
-1. Raise coverage of `Torx_Chat/torx_chat.py` (currently 60%): `compose`,
+1. Raise coverage of `Torx_Chat/torx_chat.py` (currently 67%): `compose`,
    `on_mount`, worker wiring and the error branches of `ask_model`.
-2. Split `Torx_Coder/torx_coder.py` (~755 lines) into UI, file-explorer and session
+2. Split `Torx_Coder/torx_coder.py` (~958 lines) into UI, file-explorer and session
    modules; it still mixes three responsibilities.
 3. Smoke-test the agent loop against a real local Ollama model, outside CI.
 4. Add structured logging for the agent loop (iteration, tool, timing).

@@ -110,5 +110,5 @@ Environment: `/workspace/venv` on Python 3.13, `mutmut 3.10.0`, `semgrep 1.190.0
 - Implemented locally: yes
 - Committed locally: yes
 - Pushed to GitHub: yes
-- Pull Request: `ai-cto` → `main`
-- Merged into `main`: no — awaiting the owner's review
+- Pull Request: `ai-cto` → `main` (PR #23)
+- Merged into `main`: yes — merge commit `fab19bf`, after this run's validation

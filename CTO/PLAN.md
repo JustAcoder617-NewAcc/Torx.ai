@@ -132,14 +132,15 @@ threshold was lowered.
 
 1. Keep the pinned action SHAs current: dependabot now proposes updates with a 7-day
    cooldown, but the tag comment next to each SHA has to be updated with the SHA.
-2. Raise coverage for the remaining UI/CLI paths of `Torx_Chat/torx_chat.py` (~60%).
+2. Raise coverage for the remaining UI/CLI paths of `Torx_Chat/torx_chat.py` (~67%).
 3. Split the large `TorxApp` class (`Torx_Coder/torx_coder.py`) into UI, file-explorer
-   and session modules; the file is ~755 lines and mixes three responsibilities.
+   and session modules; the file is ~958 lines and mixes three responsibilities.
 4. (done in run 5) Align the agent context budget with the Ollama `num_ctx`: the agent
    now sends `AGENT_NUM_CTX` and derives the budget from it.
 5. Re-validate the agent loop against a real local Ollama model (manual smoke test).
-6. Consider retries for the Torx-Chat streaming request, which today fails on the first
-   transient error, and send it the same `num_ctx` the agent now sends.
+6. Send the agent's `num_ctx` to the Torx-Chat streaming client, which still reports no
+   window; retries for that request already landed (`CHAT_MAX_RETRIES`,
+   `CHAT_RETRY_BACKOFF`).
 7. Add an `AGENT_MAX_TOKENS` (`num_predict`) for the agent so a runaway generation
    cannot consume the whole window.
 8. Widen the mutation-testing selection beyond `tests/test_agent_core.py` once the run
