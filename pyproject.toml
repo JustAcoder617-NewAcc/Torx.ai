@@ -26,6 +26,7 @@ dependencies = [
     "rich",
     "python-dotenv",
     "requests",
+    "ddgs",
 ]
 
 [tool.setuptools]

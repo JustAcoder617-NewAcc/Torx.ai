@@ -119,6 +119,7 @@ def test_tool_definitions():
         "delete_file",
         "search_files",
         "search_content",
+        "web_search",
         "list_directory",
         "inspect_file",
         "check_python",
