@@ -102,9 +102,10 @@ All 23 checks pass on the PR head: `actionlint`, `actions-workflow-validation`,
   `CHAT_NUM_CTX` raises the KV cache, so it stays a documented opt-in (together with
   `CHAT_MAX_CONTEXT_CHARS`).
 - `run_python` remains a deliberate refusal; no command execution tool was added.
-- `MAX_TOOL_RESULT_CHARS` (12000) was left alone even though it is larger than the default
-  context budget (9216). Changing it alters what the agent sees after `read_file`, which
-  needs its own evaluation; it is now an explicit backlog item instead of a silent change.
+- `MAX_TOOL_RESULT_CHARS` (12000) was left alone. It only exceeds the default context
+  budget when `OLLAMA_NUM_CTX` is small (a 4096-token window gives 9216 characters), and
+  changing it alters what the agent sees after `read_file`, which needs its own
+  evaluation; it is now an explicit backlog item instead of a silent change.
 
 ## Known limitations / remaining issues
 
@@ -118,7 +119,9 @@ All 23 checks pass on the PR head: `actionlint`, `actions-workflow-validation`,
   marginally this run.
 - No live Ollama smoke test: the model integration is covered by a stub server that speaks
   the same NDJSON protocol, and by a raw-socket contract test.
-- `AGENT_MAX_TOKENS` (`num_predict`) is still absent from the agent.
+- `AGENT_MAX_TOKENS` no longer exists as a separate variable: the agent sends
+  `OLLAMA_NUM_PREDICT` as `num_predict` and the variable is mandatory in the `.env`
+  (`3fea369`). With `OLLAMA_NUM_PREDICT=-1` the generation stays unlimited.
 
 ## Publication status
 

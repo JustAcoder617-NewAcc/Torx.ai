@@ -321,3 +321,24 @@
   in one turn, and the dead turn consumed context budget until trimming dropped it. The
   deletion is by identity because `apply_context_budget()` can remove older turns while
   the request runs, which invalidates indexes.
+
+## 2027-01-01 — Configuração de IA consolidada no `.env` (`3fea369`)
+
+### D31. Every AI setting comes from the root `.env`; the retry policy stays in code
+
+- Decision: `AgentCore` reads the provider, model, agent name, base URL, temperature,
+  context window, generation limit and iteration limit from the root `.env`
+  (`LLM_PROVIDER`, `AGENT_MODEL`, `AGENT_NAME`, `OLLAMA_BASE_URL`, `TEMPERATURE`,
+  `OLLAMA_NUM_CTX`, `OLLAMA_NUM_PREDICT`, `MAX_ITERATIONS`) with no default in code.
+  This supersedes the `AGENT_NUM_CTX` / `AGENT_MAX_CONTEXT_CHARS` contract of D24 and the
+  `AGENT_MAX_RETRIES` / `AGENT_RETRY_BACKOFF` variables of D10: those four names are not
+  read from the environment any more.
+- Decision: the retry policy stays as the class constants `AgentCore.MAX_RETRIES` (2) and
+  `AgentCore.RETRY_BACKOFF_SECONDS` (1.0). They remain constructor arguments
+  (`max_retries`, `retry_backoff`) only so tests can shorten them.
+- Rationale: `load_config()` validates exactly the settings that go to Ollama in every
+  request; a missing or empty value is a configuration error instead of a silent default.
+  The retry policy is not a model parameter, so it did not join the `.env` contract.
+- Consequence: `.env.example`, the README table and `CTO/BACKLOG.md` name
+  `OLLAMA_NUM_CTX` and `OLLAMA_NUM_PREDICT`, and the README no longer presents
+  `AGENT_MAX_RETRIES` / `AGENT_RETRY_BACKOFF` as configuration.

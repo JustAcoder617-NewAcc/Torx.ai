@@ -45,11 +45,12 @@ Priority legend: P0 (critical) → P3 (nice to have).
   estavam marcados como `xfail` agora passam e um teste novo compara o binário
   versionado com uma compilação limpa do fonte.
 - (done) Histórico do Torx-Code crescia sem limite: `AgentCore` agora aplica um orçamento
-  de contexto (`AGENT_MAX_CONTEXT_CHARS`, derivado de `AGENT_NUM_CTX` — 9216 por padrão),
+  de contexto (derivado de `OLLAMA_NUM_CTX`, `num_ctx × 3 caracteres/token × 75%`),
   compactando resultados antigos de ferramentas e descartando turnos antigos, nunca o turno
   atual.
 - (done) Histórico do Torx-Chat crescia sem limite: `TorxChatApp.trim_history()`
-  (`CHAT_MAX_CONTEXT_CHARS`, padrão 24000) remove as trocas mais antigas.
+  (`CHAT_MAX_CONTEXT_CHARS`, derivado de `CHAT_NUM_CTX` — 4608 por padrão) remove as
+  trocas mais antigas.
 - (done) A instrução temporária de "nudge" era removida por índice; com o corte de
   contexto isso podia apagar a mensagem errada. Agora é removida por identidade.
 
@@ -61,7 +62,8 @@ Priority legend: P0 (critical) → P3 (nice to have).
 - (done) `.env.example` com todas as variáveis suportadas e valores padrão seguros.
 - (done) Falha temporária do modelo derrubava a tarefa inteira: `AgentCore.request_model()`
   agora repete conexão recusada, timeout, HTTP 408/429/500/502/503/504 e corpo truncado
-  até `AGENT_MAX_RETRIES` vezes, com espera exponencial (`AGENT_RETRY_BACKOFF`). Erros
+  com espera exponencial. Os valores são as constantes `AgentCore.MAX_RETRIES` (2) e
+  `AgentCore.RETRY_BACKOFF_SECONDS` (1.0), que não são lidas do `.env`. Erros
   definitivos (404 de modelo inexistente, payload de erro do servidor) falham na hora.
 - (done) O agente podia gastar todas as iterações repetindo a mesma chamada de ferramenta:
   a terceira chamada idêntica não é executada, o modelo recebe uma correção e, se insistir,
@@ -92,18 +94,19 @@ Priority legend: P0 (critical) → P3 (nice to have).
 - (done) `ruff==0.17.8` e `mypy==2.5.0` fixados nos workflows de CI.
 - (done) A workflow `Coverage` agora falha abaixo de 85% (`--cov-fail-under=85`).
 - (done) Alinhar o orçamento de contexto do agente com o `num_ctx` do Ollama:
-  `AGENT_NUM_CTX` (padrão 4096) agora vai em `options` de toda requisição e o orçamento
-  padrão é derivado dele (`num_ctx × 3 caracteres/token × 75%` = 9216).
+  `OLLAMA_NUM_CTX` agora vai em `options` de toda requisição e o orçamento padrão é
+  derivado dele (`num_ctx × 3 caracteres/token × 75%`). Desde `3fea369` a variável é
+  obrigatória e não tem padrão no código; com o valor do `.env.example` (32167) o
+  orçamento é 72375 caracteres.
 - (done) Enviar `num_ctx` também no cliente de streaming do Torx-Chat: feito em run 6
   (`CHAT_NUM_CTX`, padrão 2048, com orçamento derivado).
-- Adicionar `AGENT_MAX_TOKENS` (`num_predict`) ao agente: sem limite, uma geração
-  descontrolada pode consumir toda a janela antes de o histórico ser compactado. O
-  padrão precisa continuar sendo o do Ollama (`-1`) para não truncar `write_file` de
-  arquivos grandes; por isso a variável deve ser opcional.
-- O `MAX_TOOL_RESULT_CHARS` do agente (12000) é maior que o orçamento de contexto padrão
-  (9216). Com `AGENT_NUM_CTX=4096` um único resultado de ferramenta já estoura o
-  orçamento e o corte não pode descartar o turno atual. Avaliar um teto derivado do
-  orçamento antes de mudar o comportamento do agente.
+- (done) Enviar `num_predict` ao agente: feito em `3fea369` como `OLLAMA_NUM_PREDICT`,
+  obrigatório no `.env` e com `-1` para não limitar a geração.
+- O `MAX_TOOL_RESULT_CHARS` do agente (12000) pode ser maior que o orçamento de contexto
+  quando `OLLAMA_NUM_CTX` é pequeno: com uma janela de 4096 tokens o orçamento é 9216
+  caracteres e um único resultado de ferramenta já o estoura, e o corte não pode descartar
+  o turno atual. Avaliar um teto derivado do orçamento antes de mudar o comportamento do
+  agente.
 
 ## P3
 
