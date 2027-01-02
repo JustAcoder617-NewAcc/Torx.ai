@@ -104,27 +104,31 @@ documentation link check, and the `gcc` rebuild of `TorxApp`. No workflow file, 
 
 ## Deliberate non-changes
 
-- No workflow was disabled, no rule suppressed without a reason, no test deleted, and the
-  85% coverage floor, the mutation selection and every severity level are untouched.
-- The tool layer stays **bilingual**: `tools.py` in English, `workspace.py` in Portuguese.
-  Unifying it means rewriting about 35 workspace messages and their assertions, which is a
-  separate change with its own review; it is now a P2 backlog item instead of a silent
-  rewrite inside a CI-recovery PR.
-- `MAX_TOOL_RESULT_CHARS` (12000) was left alone; it is still larger than the default
-  context budget (9216), and changing it alters what the agent sees after `read_file`.
+- No workflow was disabled, no rule suppressed, no test deleted and the 85% coverage floor
+  and every severity level are untouched.
+- The Torx-Chat window default is 2048 tokens, not a larger value: it is what the shipped
+  `Torx_Configs` Modelfile declares and what 8 GB machines can afford. Raising
+  `CHAT_NUM_CTX` raises the KV cache, so it stays a documented opt-in (together with
+  `CHAT_MAX_CONTEXT_CHARS`).
+- `run_python` remains a deliberate refusal; no command execution tool was added.
+- `MAX_TOOL_RESULT_CHARS` (12000) was left alone. It only exceeds the default context
+  budget when `OLLAMA_NUM_CTX` is small (a 4096-token window gives 9216 characters), and
+  changing it alters what the agent sees after `read_file`, which needs its own
+  evaluation; it is now an explicit backlog item instead of a silent change.
 
 ## Known limitations / remaining issues
 
 - Mutation score is 49.3% (1098 killed of 2226) with the focused selection
   (`tests/test_agent_core.py`). The workflow reports the score but does not gate on it.
-- `mutmut run` leaves `mutants/` behind; `pytest` then fails on "import file mismatch"
-  until it is removed (documented in `AGENTS.md`).
-- `Torx_Chat/torx_chat.py` UI paths are still the least covered module (68%).
-- No live Ollama smoke test: model integration is covered by a stub server that speaks the
-  same NDJSON protocol plus a raw-socket contract test.
-- Tool output language is not unified (see above).
-- `web_search` returns whatever the search backend gives; the agent is told to analyse the
-  results, but there is no source-reliability filtering.
+- `mutmut run` leaves a `mutants/` tree whose copied tests share basenames with `tests/`,
+  so a later `pytest` run aborts until it is deleted (documented in `AGENTS.md`).
+- `Torx_Chat/torx_chat.py` UI paths are at 67% coverage; the module improved only
+  marginally this run.
+- No live Ollama smoke test: the model integration is covered by a stub server that speaks
+  the same NDJSON protocol, and by a raw-socket contract test.
+- `AGENT_MAX_TOKENS` no longer exists as a separate variable: the agent sends
+  `OLLAMA_NUM_PREDICT` as `num_predict` and the variable is mandatory in the `.env`
+  (`3fea369`). With `OLLAMA_NUM_PREDICT=-1` the generation stays unlimited.
 
 ## Publication status
 

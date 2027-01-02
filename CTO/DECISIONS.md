@@ -322,52 +322,23 @@
   deletion is by identity because `apply_context_budget()` can remove older turns while
   the request runs, which invalidates indexes.
 
-## 2027-01-02 — Run 7: CI recovery after the English translation of the tools
+## 2027-01-01 — Configuração de IA consolidada no `.env` (`3fea369`)
 
-### D31. Update the tests to the English tool contract instead of reverting the translation
+### D31. Every AI setting comes from the root `.env`; the retry policy stays in code
 
-- Decision: keep the English messages introduced by `4c9634f` in `Torx_Coder/tools.py`
-  and update the 22 failing assertions to them.
-- Rationale: the translation was a deliberate, complete change by the maintainer (every
-  user-visible string in the file was translated and a new tool was added in English).
-  Reverting it would undo intentional work and take the tool output back to a language the
-  maintainer moved away from. The tests were the stale side of the contract.
-- Where the assertion was only about prose, it was rewritten to be language-neutral
-  (`Error: Tool move_file:` plus the missing path) instead of asserting Portuguese text
-  that the workspace still emits — those tests now check the error, not the wording.
-
-### D32. Recognize both error prefixes instead of picking one
-
-- Decision: `AgentCore._ERROR_RESULT_PREFIXES = ("erro:", "error:")`, matched by
-  `_is_error_result()`.
-- Rationale: the tool layer is bilingual by construction — `tools.py` answers in English,
-  `workspace.py` in Portuguese — and a single-prefix check silently downgraded every tool
-  failure to a `tool_end` event after `4c9634f`. This is the same reasoning the repo already
-  applies to `_ACTION_PROMISE_HINTS`, which matches Portuguese and English prompts.
-- Rejected alternative: force one language now. It is the right end state, but it touches
-  ~35 workspace messages and their assertions, and mixing that rewrite into a CI-recovery
-  change makes both harder to review. It is a P2 backlog item with its own PR.
-- Guard: `tests/test_ecosystem_contracts.py` now fails if a tool error stops matching the
-  prefix the agent classifies, and if a success starts matching it.
-
-### D33. Keep `# noqa: BLE001` at the tool boundary, do not narrow the contract
-
-- Decision: the catch-all in `Tools.execute()` stays, annotated with `# noqa: BLE001` and a
-  reason, and it now includes the exception class name in the message. The catch-all in
-  `web_search()` stays for the same reason.
-- Rationale: a tool must never raise into the agent loop — an exception there aborts a
-  multi-step task. `core.py` already uses this exact convention at the tool-call site, so
-  the suppression documents an intentional boundary rather than hiding a mistake. The
-  message gained `type(error).__name__` so a genuine bug is still diagnosable.
-
-### D34. Drop the hardcoded `1.1.1.1:443` reachability probe from `web_search`
-
-- Decision: delete the socket probe; rely on the exceptions the search client raises.
-- Rationale: it hard-coded a third-party resolver address, added up to 3 s of latency to
-  every search, and reported "no internet" on networks that block Cloudflare while
-  allowing the search backend. `ConnectionError`/`OSError` (which includes
-  `socket.gaierror`) plus the `ddgs` exception hierarchy already classify the failure
-  better, and the tool now answers with a specific error for each case.
-- Also in the same change: lazy `ddgs` import (the agent must work without the package),
-  `isinstance`-based `max_results` validation that rejects booleans, and a 300-character
-  clip on each description so one search cannot consume the agent's context budget.
+- Decision: `AgentCore` reads the provider, model, agent name, base URL, temperature,
+  context window, generation limit and iteration limit from the root `.env`
+  (`LLM_PROVIDER`, `AGENT_MODEL`, `AGENT_NAME`, `OLLAMA_BASE_URL`, `TEMPERATURE`,
+  `OLLAMA_NUM_CTX`, `OLLAMA_NUM_PREDICT`, `MAX_ITERATIONS`) with no default in code.
+  This supersedes the `AGENT_NUM_CTX` / `AGENT_MAX_CONTEXT_CHARS` contract of D24 and the
+  `AGENT_MAX_RETRIES` / `AGENT_RETRY_BACKOFF` variables of D10: those four names are not
+  read from the environment any more.
+- Decision: the retry policy stays as the class constants `AgentCore.MAX_RETRIES` (2) and
+  `AgentCore.RETRY_BACKOFF_SECONDS` (1.0). They remain constructor arguments
+  (`max_retries`, `retry_backoff`) only so tests can shorten them.
+- Rationale: `load_config()` validates exactly the settings that go to Ollama in every
+  request; a missing or empty value is a configuration error instead of a silent default.
+  The retry policy is not a model parameter, so it did not join the `.env` contract.
+- Consequence: `.env.example`, the README table and `CTO/BACKLOG.md` name
+  `OLLAMA_NUM_CTX` and `OLLAMA_NUM_PREDICT`, and the README no longer presents
+  `AGENT_MAX_RETRIES` / `AGENT_RETRY_BACKOFF` as configuration.

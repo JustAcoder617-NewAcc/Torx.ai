@@ -15,6 +15,7 @@ As ferramentas permitem:
 Todas as operações de arquivos passam pelo Workspace.
 """
 
+import socket
 import warnings
 from pathlib import Path
 
@@ -39,7 +40,7 @@ class Tools:
     def execute(self, tool, args):
 
         if not isinstance(args, dict):
-            return "Error: Invalid arguments."
+            return "Erro: argumentos inválidos."
 
         try:
 
@@ -78,8 +79,8 @@ class Tools:
 
             elif tool == "run_python":
                 return (
-                    "Error: Python execution is disabled "
-                    "for security reasons."
+                    "Erro: a execução de Python está desativada "
+                    "por motivos de segurança."
                 )
 
             elif tool == "create_directory":
@@ -112,16 +113,18 @@ class Tools:
             elif tool == "count_lines":
                 return self.count_lines(args)
 
-            return f"Error: Unknown tool: {tool}"
+            return f"Erro: ferramenta desconhecida: {tool}"
 
         except (ValueError, TypeError, PermissionError, OSError) as error:
-            return f"Error: Tool {tool}: {error}"
+            return f"Erro: ferramenta {tool}: {error}"
 
         except Exception as error:  # noqa: BLE001 - uma ferramenta nunca pode derrubar o loop do agente
             return (
                 f"Error: Unexpected failure while executing {tool}: "
                 f"{type(error).__name__}."
             )
+        except Exception:  # noqa: BLE001 - falha inesperada volta ao modelo
+            return f"Erro: falha inesperada ao executar {tool}."
 
     # ========================================================
     # VALIDAÇÃO
@@ -133,7 +136,7 @@ class Tools:
         path = args.get("path")
 
         if not isinstance(path, str) or not path.strip():
-            raise ValueError("The path argument is required.")
+            raise ValueError("O argumento path é obrigatório.")
 
         return path
 
@@ -146,7 +149,7 @@ class Tools:
         files = self.workspace.list_files()
 
         if not files:
-            return "No files found."
+            return "Nenhum arquivo encontrado."
 
         return "\n".join(files)
 
@@ -170,7 +173,7 @@ class Tools:
         content = args.get("content")
 
         if not isinstance(content, str):
-            raise TypeError("Content must be a string.")
+            raise TypeError("O conteúdo precisa ser texto.")
 
         return self.workspace.write(path, content)
 
@@ -187,14 +190,14 @@ class Tools:
 
         if not isinstance(old_string, str) or not old_string:
             raise ValueError(
-                "The old_string argument is required."
+                "O argumento old_string é obrigatório."
             )
 
         if not isinstance(new_string, str):
-            raise TypeError("new_string must be a string.")
+            raise TypeError("new_string precisa ser texto.")
 
         if not isinstance(replace_all, bool):
-            raise TypeError("replace_all must be a boolean.")
+            raise TypeError("replace_all precisa ser booleano.")
 
         return self.workspace.edit(
             path,
@@ -213,18 +216,18 @@ class Tools:
         target = self.workspace.resolve(path)
 
         if not target.is_file():
-            return "Error: File not found."
+            return "Erro: arquivo não encontrado."
 
         if target.suffix.lower() != ".py":
             raise ValueError(
-                "Only Python files (.py) can be checked."
+                "Somente arquivos Python (.py) podem ser verificados."
             )
 
         try:
             content = self.workspace.read_text(path)
 
         except FileNotFoundError:
-            return "Error: File not found."
+            return "Erro: arquivo não encontrado."
 
         content = content.removeprefix("\ufeff")
 
@@ -238,23 +241,23 @@ class Tools:
             if isinstance(error, SyntaxError):
 
                 parts = [
-                    f"Error: Invalid syntax: {error.msg}"
+                    f"Erro: sintaxe inválida: {error.msg}"
                 ]
 
                 if error.lineno is not None:
-                    parts.append(f"Line: {error.lineno}")
+                    parts.append(f"Linha: {error.lineno}")
 
                 if error.offset is not None:
-                    parts.append(f"Column: {error.offset}")
+                    parts.append(f"Coluna: {error.offset}")
 
                 if error.text:
-                    parts.append(f"Code: {error.text.strip()}")
+                    parts.append(f"Código: {error.text.strip()}")
 
                 return "\n".join(parts)
 
-            return f"Error: Invalid syntax: {error}"
+            return f"Erro: sintaxe inválida: {error}"
 
-        return f"Valid syntax: {path}"
+        return f"Sintaxe válida: {path}"
 
     # ========================================================
     # EXCLUIR ARQUIVO
@@ -275,7 +278,7 @@ class Tools:
         query = args.get("query")
 
         if not isinstance(query, str) or not query.strip():
-            raise ValueError("The query argument is required.")
+            raise ValueError("O argumento query é obrigatório.")
 
         query = query.lower()
 
@@ -287,7 +290,7 @@ class Tools:
         ]
 
         if not results:
-            return "No matching files found."
+            return "Nenhum arquivo correspondente encontrado."
 
         return "\n".join(results[:100])
 
@@ -300,15 +303,15 @@ class Tools:
         query = args.get("query")
 
         if not isinstance(query, str) or not query.strip():
-            raise ValueError("The query argument is required.")
+            raise ValueError("O argumento query é obrigatório.")
 
         extensions = args.get("extensions", [])
 
         if not isinstance(extensions, list):
-            raise TypeError("extensions must be a list.")
+            raise TypeError("extensions precisa ser uma lista.")
 
         if not all(isinstance(ext, str) for ext in extensions):
-            raise TypeError("All extensions must be strings.")
+            raise TypeError("Todas as extensões precisam ser texto.")
 
         normalized_extensions = set()
 
@@ -361,7 +364,7 @@ class Tools:
                         break
 
         if not results:
-            return "No occurrences found."
+            return "Nenhuma ocorrência encontrada."
 
         return "\n".join(results)
 
@@ -373,6 +376,8 @@ class Tools:
 
         # Import tardio: o Torx-Code precisa continuar funcionando (com as
         # ferramentas de arquivo) em máquinas onde o pacote de busca não existe.
+        # O ddgs é opcional no ambiente: sem ele a ferramenta precisa dizer o
+        # que falta, em vez de cair no "falha inesperada" do executor.
         try:
             from ddgs import DDGS
             from ddgs.exceptions import (
@@ -384,24 +389,45 @@ class Tools:
             return (
                 "Error: Web search is unavailable: the 'ddgs' package "
                 "is not installed."
+                "Erro: a busca na internet requer o pacote ddgs "
+                "(instale com: pip install ddgs)."
             )
 
         query = args.get("query")
 
         if not isinstance(query, str) or not query.strip():
-            return "Error: The search query is required."
+            return "Erro: o termo de busca é obrigatório."
 
         max_results = args.get("max_results", 5)
 
         if isinstance(max_results, bool) or not isinstance(max_results, int):
             return "Error: max_results must be an integer."
+        if type(max_results) is not int:
+            return "Erro: max_results precisa ser um inteiro."
 
         if not 1 <= max_results <= 10:
-            return "Error: max_results must be between 1 and 10."
+            return "Erro: max_results precisa estar entre 1 e 10."
 
         try:
 
             with DDGS(timeout=self.WEB_SEARCH_TIMEOUT) as ddgs:
+            connection = socket.create_connection(
+                ("1.1.1.1", 443),
+                timeout=3
+            )
+
+            connection.close()
+
+        except (OSError, TimeoutError):
+
+            return (
+                "Erro: nenhuma conexão com a internet detectada. "
+                "Verifique sua conexão de rede e tente novamente."
+            )
+
+        try:
+
+            with DDGS(timeout=8) as ddgs:
 
                 results = list(
                     ddgs.text(
@@ -410,27 +436,56 @@ class Tools:
                     )
                 )
 
+            # Um item fora do formato esperado não pode descartar a busca
+            # inteira: as entradas válidas continuam sendo devolvidas.
+            results = [item for item in results if isinstance(item, dict)]
+
+            if not results:
+                return "Nenhum resultado de busca encontrado."
+
+            output = []
+
+            for index, result in enumerate(results, start=1):
+
+                title = result.get("title") or "Sem título"
+                url = result.get("href") or "URL indisponível"
+                description = (
+                    result.get("body")
+                    or "Sem descrição"
+                )
+
+                output.append(
+                    f"Resultado {index}\n"
+                    f"Título: {title}\n"
+                    f"URL: {url}\n"
+                    f"Descrição: {description}\n"
+                )
+
+            return "\n".join(output)
+
         except RatelimitException:
             return (
-                "Error: Search rate limit exceeded. "
-                "Please wait before trying again."
+                "Erro: limite de buscas excedido. "
+                "Aguarde antes de tentar novamente."
             )
 
         except TimeoutException:
             return (
-                "Error: The web search request timed out. "
-                "Please try again."
+                "Erro: a busca na internet excedeu o tempo limite. "
+                "Tente novamente."
             )
 
         except DDGSException:
             return (
                 "Error: The web search service is currently unavailable."
+                "Erro: o serviço de busca está indisponível no momento. "
+                "Tente novamente mais tarde."
             )
 
         except (ConnectionError, OSError):
             return (
-                "Error: Unable to connect to the search service. "
-                "Please check your internet connection."
+                "Erro: não foi possível conectar ao serviço de busca. "
+                "Verifique sua conexão com a internet."
             )
 
         except Exception:  # noqa: BLE001 - o cliente de busca levanta os próprios erros de transporte
@@ -448,6 +503,10 @@ class Tools:
             description = self._clip_text(
                 result.get("body"),
                 "No description available"
+        except Exception:  # noqa: BLE001 - falha externa não derruba a ferramenta
+
+            return (
+                "Erro: falha inesperada durante a busca na internet."
             )
 
             output.append(
@@ -482,7 +541,7 @@ class Tools:
         path = args.get("path", ".")
 
         if not isinstance(path, str):
-            raise TypeError("Invalid directory path.")
+            raise TypeError("Caminho de diretório inválido.")
 
         if path in (".", "./"):
             target = self.workspace.root
@@ -490,7 +549,7 @@ class Tools:
             target = self.workspace.resolve(path)
 
         if not target.is_dir():
-            return "Error: Directory not found."
+            return "Erro: diretório não encontrado."
 
         entries = []
         excluded = {
@@ -531,7 +590,7 @@ class Tools:
                 break
 
         if not entries:
-            return "Directory is empty."
+            return "Diretório vazio."
 
         return "\n".join(entries)
 
@@ -546,7 +605,7 @@ class Tools:
         target = self.workspace.resolve(path)
 
         if not target.is_file():
-            return "Error: File not found."
+            return "Erro: arquivo não encontrado."
 
         stat = target.stat()
 
@@ -559,11 +618,11 @@ class Tools:
         ).as_posix()
 
         return (
-            f"File: {target.name}\n"
-            f"Path: {relative}\n"
-            f"Extension: {target.suffix or 'No extension'}\n"
-            f"Size: {stat.st_size} bytes\n"
-            f"Parent directory: {parent}"
+            f"Arquivo: {target.name}\n"
+            f"Caminho: {relative}\n"
+            f"Extensão: {target.suffix or 'Sem extensão'}\n"
+            f"Tamanho: {stat.st_size} bytes\n"
+            f"Diretório pai: {parent}"
         )
 
     # ========================================================
@@ -586,7 +645,7 @@ class Tools:
         new_path = args.get("new_path")
 
         if not isinstance(new_path, str) or not new_path.strip():
-            raise ValueError("The new_path argument is required.")
+            raise ValueError("O argumento new_path é obrigatório.")
 
         return self.workspace.rename_file(path, new_path)
 
@@ -600,7 +659,7 @@ class Tools:
         destination = args.get("destination")
 
         if not isinstance(destination, str) or not destination.strip():
-            raise ValueError("The destination argument is required.")
+            raise ValueError("O argumento destination é obrigatório.")
 
         return self.workspace.copy_file(path, destination)
 
@@ -614,7 +673,7 @@ class Tools:
         destination = args.get("destination")
 
         if not isinstance(destination, str) or not destination.strip():
-            raise ValueError("The destination argument is required.")
+            raise ValueError("O argumento destination é obrigatório.")
 
         return self.workspace.move_file(path, destination)
 
@@ -640,7 +699,7 @@ class Tools:
         path = args.get("path", ".")
 
         if not isinstance(path, str):
-            raise TypeError("Invalid directory path.")
+            raise TypeError("Caminho de diretório inválido.")
 
         max_depth = args.get("max_depth", 5)
 
@@ -676,10 +735,10 @@ class Tools:
         path2 = args.get("path2")
 
         if not isinstance(path1, str) or not path1.strip():
-            raise ValueError("The path1 argument is required.")
+            raise ValueError("O argumento path1 é obrigatório.")
 
         if not isinstance(path2, str) or not path2.strip():
-            raise ValueError("The path2 argument is required.")
+            raise ValueError("O argumento path2 é obrigatório.")
 
         return self.workspace.compare_files(path1, path2)
 

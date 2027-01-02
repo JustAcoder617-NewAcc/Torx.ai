@@ -192,13 +192,14 @@ it translated every user-visible string of `Torx_Coder/tools.py` to English and 
 3. Split the large `TorxApp` class (`Torx_Coder/torx_coder.py`) into UI, file-explorer
    and session modules; the file is ~958 lines and mixes three responsibilities.
 4. (done in run 5) Align the agent context budget with the Ollama `num_ctx`: the agent
-   now sends `AGENT_NUM_CTX` and derives the budget from it.
+   now sends `num_ctx` and derives the budget from it. The variable is `OLLAMA_NUM_CTX`
+   and has no default in code since the `.env` config consolidation (`3fea369`).
 5. Re-validate the agent loop against a real local Ollama model (manual smoke test).
-6. Send the agent's `num_ctx` to the Torx-Chat streaming client, which still reports no
-   window; retries for that request already landed (`CHAT_MAX_RETRIES`,
-   `CHAT_RETRY_BACKOFF`).
-7. Add an `AGENT_MAX_TOKENS` (`num_predict`) for the agent so a runaway generation
-   cannot consume the whole window.
+6. (done in run 6) Send the window to the Torx-Chat streaming client: `CHAT_NUM_CTX`
+   feeds `num_ctx` and the history budget is derived from it; retries for that request
+   already landed (`CHAT_MAX_RETRIES`, `CHAT_RETRY_BACKOFF`).
+7. (done in `3fea369`) The agent now sends `OLLAMA_NUM_PREDICT` as `num_predict` on every
+   request, so a runaway generation cannot consume the whole window.
 8. Widen the mutation-testing selection beyond `tests/test_agent_core.py` once the run
    fits comfortably inside the job budget, and only then gate on the mutation score.
 9. Unify the language of the tool output (`tools.py` answers in English,
