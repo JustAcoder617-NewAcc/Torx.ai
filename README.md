@@ -80,15 +80,18 @@ inexistente, são exibidos na hora.
 
 Agente de programação no terminal. O workspace é o diretório de onde a aplicação é executada (`Path.cwd()`), e o agente
 só acessa caminhos relativos dentro dele. Cada tarefa é resolvida em um loop com no máximo `MAX_ITERATIONS` iterações
-(padrão 10), no qual o modelo escolhe ferramentas, recebe o resultado e continua até concluir.
+(variável obrigatória no `.env`, sem valor padrão no código; o `.env.example` usa 50), no qual o modelo escolhe
+ferramentas, recebe o resultado e continua até concluir.
 
 Duas proteções do loop mantêm a tarefa viva sem consumir todas as iterações à toa:
 
 - **Falhas temporárias do modelo** (conexão recusada, timeout, HTTP 408/429/500/502/503/504 ou corpo truncado) são
-  repetidas até `AGENT_MAX_RETRIES` vezes com espera crescente (`AGENT_RETRY_BACKOFF`). Erros definitivos, como `404` de
-  modelo inexistente, falham imediatamente.
-- **Chamadas idênticas de ferramenta** repetidas sem progresso não são executadas de novo: o modelo recebe um erro
-  explicando a repetição e pedindo outra estratégia. Se ele insistir, a tarefa é interrompida com uma mensagem clara.
+  repetidas até 2 vezes (3 tentativas), com espera de 1,0 s antes da primeira retentativa e o dobro a cada tentativa
+  seguinte. Esses dois valores são constantes de `AgentCore` (`MAX_RETRIES` e `RETRY_BACKOFF_SECONDS`) e não são lidos
+  do `.env`. Erros definitivos, como `404` de modelo inexistente, falham imediatamente.
+- **Chamadas idênticas de ferramenta** repetidas sem progresso param de ser executadas: a mesma chamada roda no máximo
+  duas vezes; da terceira em diante o modelo recebe um erro explicando a repetição e pedindo outra estratégia. Depois de
+  duas correções ignoradas, a tarefa é interrompida com uma mensagem clara.
 
 Quando o modelo encerra a resposta apenas anunciando o que faria ("vou criar o arquivo", "I will create the file") sem
 ter chamado nenhuma ferramenta, o agente envia uma instrução interna pedindo a execução direta e dá ao modelo uma nova
@@ -120,6 +123,12 @@ Ferramentas expostas ao agente:
 
 > Todas as ferramentas de arquivo são executadas por `Torx_Coder/workspace.py`. Os caminhos são relativos à raiz do
 > workspace e validados antes de qualquer operação. O `web_search` só envia o texto da busca para o serviço de busca.
+- Internet: `web_search`, que pesquisa na web com a biblioteca `ddgs`. Recebe `query` e `max_results` (inteiro entre 1 e
+  10, padrão 5), verifica antes se há conexão e devolve título, URL e descrição de cada resultado.
+
+> As ferramentas de arquivo são executadas por `Torx_Coder/workspace.py`. Os caminhos são relativos à raiz do workspace
+> e validados antes de qualquer operação. `web_search` é a exceção: ela não toca no workspace e faz uma requisição
+> externa com a biblioteca `ddgs`.
 
 O agente também bloqueia acesso a diretórios como `.git`, `.venv` e `__pycache__`, a arquivos sensíveis (`.env`, chaves
 e certificados) e a links simbólicos, e não executa código nem comandos de sistema.
@@ -140,8 +149,11 @@ Atualmente, o Torx utiliza:
 | Python 3 + Textual/Rich | Interface de terminal do Torx-Chat e do Torx-Code |
 | python-dotenv | Leitura das configurações do arquivo `.env` |
 | requests | Comunicação com a API HTTP do Ollama |
+| ddgs | Pesquisa na internet da ferramenta `web_search` do Torx-Code |
 
-O modelo pode ser executado localmente, sem necessidade de enviar cada conversa para um serviço externo de IA.
+O modelo pode ser executado localmente, sem necessidade de enviar cada conversa para um serviço externo de IA. A única
+saída de dados do ecossistema é a ferramenta `web_search`: a consulta digitada pelo modelo é enviada ao provedor de
+busca usado pela `ddgs`. Conversas e arquivos do workspace continuam apenas na máquina local.
 
 ---
 

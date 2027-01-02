@@ -51,6 +51,13 @@ python -m build && twine check dist/*
   default in code. `load_config()` raises `ConfigError` when the file or any required
   variable is missing, so a change that reintroduces a default is a regression.
   `tests/conftest.py` provides a temporary `.env` (`torx_env`) plus `write_env()`.
+- The retry policy is the one exception to the rule above: `AgentCore.MAX_RETRIES` (2) and
+  `AgentCore.RETRY_BACKOFF_SECONDS` (1.0) are class constants, not `.env` variables. They
+  are constructor arguments only so tests can override them.
+- `web_search` is the only tool that leaves the workspace: it calls an external search
+  service through the `ddgs` package (declared in `requirements.txt` and
+  `pyproject.toml`). Every file tool still goes through `Torx_Coder/workspace.py`, and
+  `run_python` is deliberately not declared to the model.
 - The Torx-Code agent sends no system message: the model's Modelfile `SYSTEM` is used.
   `AgentCore.messages` starts empty and `reset()` clears it.
 - `CHAT_NUM_CTX` must stay aligned with the `num_ctx` parameter of the chat Modelfile;
@@ -60,5 +67,10 @@ python -m build && twine check dist/*
 - `AgentCore.chat()` removes the whole turn from the history when the task fails, and it
   finds the turn by message identity because context trimming shifts the indexes. Any new
   early `return`/`raise` inside `_run_task()` must keep that invariant.
+- The suite is red on `main` (`4c9634f`): 22 tests in `tests/test_tools.py` and
+  `tests/test_agent_core.py` still expect the Portuguese `Erro: …` strings and the
+  previous 20-tool list, while `Torx_Coder/tools.py` now returns English `Error: …`
+  messages and `web_search` was added to `AgentCore.tool_definitions`. That drift is a
+  code/test fix, not a documentation one.
 - Work on `ai-cto` only, commit with the `[AI CTO]` prefix, deliver through a pull
   request to `main`. Never push to `main`.
