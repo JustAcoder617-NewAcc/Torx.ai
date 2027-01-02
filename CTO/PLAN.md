@@ -154,6 +154,36 @@ PR #27, 23/23 green), and the dependabot PRs #24-#26 plus #28/#29 inherit the sa
    (this was listed as a manual sync limitation in run 5). 246 → 258 tests, coverage
    92.77% → 93.00%.
 
+## Run 7 (2027-01-02) — P0 focus, this run
+
+`main` head `4c9634f` ("FUDGING GRANDE UPDATE") broke five checks with a single commit:
+it translated every user-visible string of `Torx_Coder/tools.py` to English and added a
+`web_search` tool, without updating the suite or passing Ruff. `mypy` and
+`Dependency Audit` were green — the brief was wrong about those two.
+
+1. P0 — CI recovery: the 22 tests that still asserted Portuguese were updated to the
+   English contract the tools now speak; five of them were made language-neutral so they
+   test the error, not the prose. pytest, Coverage, the Python 3.11/3.12/3.13 matrix and
+   Mutation Testing all follow from the same fix.
+2. P0 — real regression: `AgentCore._is_error_result()` only knew the `erro:` prefix, so
+   after the translation every failed tool call was reported as a success to the UI.
+   `_ERROR_RESULT_PREFIXES` now covers both languages, with tests in both directions.
+3. P0 — Ruff: import order fixed and the two blind `except Exception` documented as
+   `# noqa: BLE001` at the tool boundary (the convention `core.py` already used); the
+   catch-all now names the exception type.
+4. P1 — `web_search` hardened: the hardcoded `1.1.1.1:443` reachability probe is gone,
+   `ddgs` is imported lazily, `max_results` rejects booleans, results are normalized and
+   the description is clipped to 300 characters so a search cannot eat the context budget.
+5. P1 — `ddgs` added to `pyproject.toml` (it was only in `requirements.txt`), so an
+   installed package can actually use the tool.
+6. P1 — 21 tests for `web_search` through a fake `ddgs` module in `sys.modules`; the whole
+   suite was also run with external network blocked to prove it needs no internet.
+7. P2 — contract tests: a declared tool must be documented in the README and in the
+   Modelfile `SYSTEM`, and every tool error must match the agent's error prefix.
+8. Docs: README (tool + network note), `AGENTS.md` (two-language contract, lazy import,
+   `sys.modules` fixture), CTO status/backlog/decisions. 258 → 311 tests, coverage
+   93.00% → 93.93%.
+
 ## Next planned work
 
 1. Keep the pinned action SHAs current: dependabot now proposes updates with a 7-day
@@ -171,6 +201,11 @@ PR #27, 23/23 green), and the dependabot PRs #24-#26 plus #28/#29 inherit the sa
    cannot consume the whole window.
 8. Widen the mutation-testing selection beyond `tests/test_agent_core.py` once the run
    fits comfortably inside the job budget, and only then gate on the mutation score.
+9. Unify the language of the tool output (`tools.py` answers in English,
+   `workspace.py` in Portuguese) in a dedicated change, with the matching assertion
+   rewrite.
+10. Re-check the stale backlog entries: `AGENT_MAX_TOKENS` (`OLLAMA_NUM_PREDICT`) and the
+   chat `num_ctx` are already implemented, and the `TorxApp` split already happened.
 
 ## Constraints
 

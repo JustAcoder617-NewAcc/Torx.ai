@@ -344,6 +344,11 @@ class AgentCore:
         "Repita a ferramenta ou releia o arquivo se precisar do conteúdo.]"
     )
 
+    # Prefixos que marcam um resultado de ferramenta como falha. As ferramentas
+    # respondem em inglês e o Workspace em português; os dois idiomas precisam
+    # ser reconhecidos para o evento `tool_error` continuar correto.
+    _ERROR_RESULT_PREFIXES = ("erro:", "error:")
+
     # Promessas de ação que o modelo costuma escrever em vez de chamar a
     # ferramenta correspondente. O modelo responde no idioma do usuário, então
     # os gatilhos cobrem português e inglês.
@@ -581,7 +586,7 @@ class AgentCore:
                     }
                 }
             },
-                        {
+            {
                 "type": "function",
                 "function": {
                     "name": "web_search",
@@ -1312,7 +1317,9 @@ class AgentCore:
 
     @staticmethod
     def _is_error_result(result):
-        return str(result).lstrip().lower().startswith("erro:")
+        # As ferramentas respondem em inglês e o workspace em português: sem os
+        # dois prefixos, toda falha de ferramenta era anunciada como sucesso.
+        return str(result).lstrip().lower().startswith(AgentCore._ERROR_RESULT_PREFIXES)
 
     @staticmethod
     def _message_role(message):

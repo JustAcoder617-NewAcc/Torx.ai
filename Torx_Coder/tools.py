@@ -16,11 +16,18 @@ Todas as operações de arquivos passam pelo Workspace.
 """
 
 import warnings
-import socket
 from pathlib import Path
 
 
 class Tools:
+
+    # Tempo máximo de uma busca: uma ferramenta de rede não pode travar o loop
+    # do agente por mais tempo que isso.
+    WEB_SEARCH_TIMEOUT = 8
+
+    # Um trecho de resultado longo ocupa o orçamento de contexto do agente sem
+    # acrescentar informação: a descrição é cortada antes de voltar ao modelo.
+    WEB_SEARCH_MAX_DESCRIPTION_CHARS = 300
 
     def __init__(self, workspace):
         self.workspace = workspace
@@ -110,8 +117,11 @@ class Tools:
         except (ValueError, TypeError, PermissionError, OSError) as error:
             return f"Error: Tool {tool}: {error}"
 
-        except Exception:
-            return f"Error: Unexpected failure while executing {tool}."
+        except Exception as error:  # noqa: BLE001 - uma ferramenta nunca pode derrubar o loop do agente
+            return (
+                f"Error: Unexpected failure while executing {tool}: "
+                f"{type(error).__name__}."
+            )
 
     # ========================================================
     # VALIDAÇÃO
@@ -361,12 +371,20 @@ class Tools:
 
     def web_search(self, args):
 
-        from ddgs import DDGS
-        from ddgs.exceptions import (
-            DDGSException,
-            RatelimitException,
-            TimeoutException
-        )
+        # Import tardio: o Torx-Code precisa continuar funcionando (com as
+        # ferramentas de arquivo) em máquinas onde o pacote de busca não existe.
+        try:
+            from ddgs import DDGS
+            from ddgs.exceptions import (
+                DDGSException,
+                RatelimitException,
+                TimeoutException,
+            )
+        except ImportError:
+            return (
+                "Error: Web search is unavailable: the 'ddgs' package "
+                "is not installed."
+            )
 
         query = args.get("query")
 
@@ -375,7 +393,7 @@ class Tools:
 
         max_results = args.get("max_results", 5)
 
-        if type(max_results) is not int:
+        if isinstance(max_results, bool) or not isinstance(max_results, int):
             return "Error: max_results must be an integer."
 
         if not 1 <= max_results <= 10:
@@ -383,23 +401,7 @@ class Tools:
 
         try:
 
-            connection = socket.create_connection(
-                ("1.1.1.1", 443),
-                timeout=3
-            )
-
-            connection.close()
-
-        except (OSError, TimeoutError):
-
-            return (
-                "Error: No internet connection detected. "
-                "Please check your network connection and try again."
-            )
-
-        try:
-
-            with DDGS(timeout=8) as ddgs:
+            with DDGS(timeout=self.WEB_SEARCH_TIMEOUT) as ddgs:
 
                 results = list(
                     ddgs.text(
@@ -408,62 +410,68 @@ class Tools:
                     )
                 )
 
-            if not results:
-                return "No search results found."
-
-            output = []
-
-            for index, result in enumerate(results, start=1):
-
-                title = result.get("title") or "Untitled"
-                url = result.get("href") or "URL unavailable"
-                description = (
-                    result.get("body")
-                    or "No description available"
-                )
-
-                output.append(
-                    f"Result {index}\n"
-                    f"Title: {title}\n"
-                    f"URL: {url}\n"
-                    f"Description: {description}\n"
-                )
-
-            return "\n".join(output)
-
         except RatelimitException:
-
             return (
                 "Error: Search rate limit exceeded. "
                 "Please wait before trying again."
             )
 
         except TimeoutException:
-
             return (
                 "Error: The web search request timed out. "
                 "Please try again."
             )
 
         except DDGSException:
-
             return (
-                "Error: The web search service is currently unavailable. "
-                "Please try again later."
+                "Error: The web search service is currently unavailable."
             )
 
-        except (ConnectionError, socket.gaierror, OSError):
-
+        except (ConnectionError, OSError):
             return (
                 "Error: Unable to connect to the search service. "
                 "Please check your internet connection."
             )
 
-        except Exception:
+        except Exception:  # noqa: BLE001 - o cliente de busca levanta os próprios erros de transporte
+            return "Error: An unexpected error occurred during web search."
 
-            return (
-                "Error: An unexpected error occurred during web search."
+        if not results:
+            return "No search results found."
+
+        output = []
+
+        for index, result in enumerate(results, start=1):
+
+            title = self._clip_text(result.get("title"), "Untitled")
+            url = self._clip_text(result.get("href"), "URL unavailable")
+            description = self._clip_text(
+                result.get("body"),
+                "No description available"
             )
+
+            output.append(
+                f"Result {index}\n"
+                f"Title: {title}\n"
+                f"URL: {url}\n"
+                f"Description: {description}"
+            )
+
+        return "\n\n".join(output)
+
+    def _clip_text(self, value, fallback, limit=None):
+        if limit is None:
+            limit = self.WEB_SEARCH_MAX_DESCRIPTION_CHARS
+
+        if not isinstance(value, str) or not value.strip():
+            return fallback
+
+        text = " ".join(value.split())
+
+        if len(text) <= limit:
+            return text
+
+        return text[:limit].rstrip() + "..."
 
     # ========================================================
     # LISTAR DIRETÓRIO

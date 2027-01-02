@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from conftest import write_env
+from conftest import make_config, write_env
 
 from Torx_Coder import core
 from Torx_Coder.core import AgentCore
@@ -250,3 +250,68 @@ def test_coder_reads_only_the_root_env_file(tmp_path):
 
     assert rooted.returncode == 0
     assert rooted.stdout.strip().splitlines()[-1] == "root:2b"
+
+
+# ---------------------------------------------------------------------------
+# Ferramentas: declaradas ao modelo, documentadas e classificadas
+# ---------------------------------------------------------------------------
+
+def _declared_tool_names():
+    from Torx_Coder.tools import Tools
+    from Torx_Coder.workspace import Workspace
+
+    agent = AgentCore(tools=Tools(Workspace(ROOT)), config=make_config())
+    return [definition["function"]["name"] for definition in agent.tool_definitions]
+
+
+def test_every_declared_tool_is_documented():
+    """Uma ferramenta nova precisa aparecer no README e no SYSTEM do Modelfile."""
+
+    names = _declared_tool_names()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    modelfile = CODER_MODELFILE.read_text(encoding="utf-8")
+
+    assert [name for name in names if name not in readme] == []
+    assert [name for name in names if name not in modelfile] == []
+
+
+def test_tool_failures_are_classified_as_errors(tmp_path):
+    """Todo erro de ferramenta precisa casar com o prefixo que o agente reconhece."""
+
+    from Torx_Coder.tools import Tools
+    from Torx_Coder.workspace import Workspace
+
+    tools = Tools(Workspace(tmp_path))
+
+    failures = [
+        ("read_file", {"path": "nao_existe.py"}),
+        ("check_python", {"path": "nao_existe.py"}),
+        ("write_file", {"path": "a.py", "content": 1}),
+        ("edit_file", {"path": "a.py"}),
+        ("search_content", {}),
+        ("nao_existe", {}),
+        ("list_files", "invalido"),
+        ("run_python", {"path": "a.py"}),
+    ]
+
+    for tool, args in failures:
+        result = tools.execute(tool, args)
+        assert AgentCore._is_error_result(result), (tool, result)
+
+
+def test_tool_successes_are_not_classified_as_errors(tmp_path):
+    from Torx_Coder.tools import Tools
+    from Torx_Coder.workspace import Workspace
+
+    tools = Tools(Workspace(tmp_path))
+    (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
+
+    results = [
+        tools.execute("write_file", {"path": "novo.py", "content": "y = 1\n"}),
+        tools.execute("check_python", {"path": "ok.py"}),
+        tools.execute("list_files", {}),
+        tools.execute("read_lines", {"path": "ok.py", "start": 1}),
+        tools.execute("tree_directory", {"path": "."}),
+    ]
+
+    assert [result for result in results if AgentCore._is_error_result(result)] == []

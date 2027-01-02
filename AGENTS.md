@@ -60,5 +60,16 @@ python -m build && twine check dist/*
 - `AgentCore.chat()` removes the whole turn from the history when the task fails, and it
   finds the turn by message identity because context trimming shifts the indexes. Any new
   early `return`/`raise` inside `_run_task()` must keep that invariant.
+- Tool results come in two languages: `Torx_Coder/tools.py` answers in English
+  (`Error: ...`) and `Torx_Coder/workspace.py` in Portuguese (`Erro: ...`).
+  `AgentCore._ERROR_RESULT_PREFIXES` must keep recognizing both, otherwise a failed tool
+  is reported as `tool_end` instead of `tool_error`. `tests/test_ecosystem_contracts.py`
+  fails if a tool error stops matching that prefix.
+- `web_search` imports `ddgs` lazily, so the agent still works where the package is
+  missing (it answers with an error). Tests must never touch the network: the `fake_ddgs`
+  fixture in `tests/test_tools.py` replaces the module in `sys.modules`. `ddgs` must stay
+  in **both** `requirements.txt` and the `pyproject.toml` dependencies.
+- Every tool declared in `AgentCore.tool_definitions` must also appear in `README.md` and
+  in the `SYSTEM` of `Torx_Configs/Torx_Coder_Configs`; a contract test enforces it.
 - Work on `ai-cto` only, commit with the `[AI CTO]` prefix, deliver through a pull
   request to `main`. Never push to `main`.

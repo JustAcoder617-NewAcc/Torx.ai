@@ -1,3 +1,7 @@
+import sys
+import types
+from typing import ClassVar
+
 import pytest
 from conftest import make_config
 
@@ -7,18 +11,18 @@ from Torx_Coder.tools import Tools
 
 def test_execute_unknown_tool(ws):
     tools = Tools(ws)
-    assert tools.execute("nao_existe", {}) == "Erro: ferramenta desconhecida: nao_existe"
+    assert tools.execute("nao_existe", {}) == "Error: Unknown tool: nao_existe"
 
 
 def test_run_python_is_disabled(ws):
     tools = Tools(ws)
     result = tools.execute("run_python", {"path": "qualquer.py"})
-    assert "desativada" in result
+    assert "disabled" in result
 
 
 def test_execute_rejects_invalid_args(ws):
     tools = Tools(ws)
-    assert tools.execute("list_files", "invalido") == "Erro: argumentos inválidos."
+    assert tools.execute("list_files", "invalido") == "Error: Invalid arguments."
 
 
 def test_edit_file_replaces_unique_snippet(ws):
@@ -51,7 +55,7 @@ def test_edit_file_requires_unique_snippet(ws):
         },
     )
 
-    assert result.startswith("Erro: ferramenta edit_file:")
+    assert result.startswith("Error: Tool edit_file:")
     assert "2 vezes" in result
     assert ws.read("app.py") == "x = 1\nx = 1\n"
 
@@ -121,14 +125,14 @@ def test_edit_file_validates_arguments(ws):
 def test_write_file_requires_text_content(ws):
     tools = Tools(ws)
     result = tools.execute("write_file", {"path": "a.py", "content": 123})
-    assert "conteúdo precisa ser texto" in result
+    assert "must be a string" in result
 
 
 def test_check_python_accepts_valid_file(ws):
     ws.write("ok.py", "def soma(a, b):\n    return a + b\n")
     tools = Tools(ws)
 
-    assert tools.execute("check_python", {"path": "ok.py"}) == "Sintaxe válida: ok.py"
+    assert tools.execute("check_python", {"path": "ok.py"}) == "Valid syntax: ok.py"
 
 
 def test_check_python_reports_syntax_error(ws):
@@ -136,14 +140,14 @@ def test_check_python_reports_syntax_error(ws):
     tools = Tools(ws)
 
     result = tools.execute("check_python", {"path": "quebrado.py"})
-    assert result.startswith("Erro: sintaxe inválida:")
-    assert "Linha:" in result
+    assert result.startswith("Error: Invalid syntax:")
+    assert "Line:" in result
 
 
 def test_check_python_missing_file(ws):
     tools = Tools(ws)
     assert tools.execute("check_python", {"path": "nao_existe.py"}) == (
-        "Erro: arquivo não encontrado."
+        "Error: File not found."
     )
 
 
@@ -152,7 +156,7 @@ def test_check_python_rejects_non_python(ws):
     tools = Tools(ws)
 
     result = tools.execute("check_python", {"path": "dados.txt"})
-    assert "Somente arquivos Python (.py)" in result
+    assert "Only Python files (.py)" in result
 
 
 def test_search_content_normalizes_extensions(ws):
@@ -175,7 +179,7 @@ def test_search_content_rejects_invalid_extensions(ws):
         "search_content",
         {"query": "needle", "extensions": "py"},
     )
-    assert "extensions precisa ser uma lista" in result
+    assert "extensions must be a list" in result
 
 
 def test_check_python_reports_syntax_when_content_starts_with_error_prefix(ws):
@@ -184,7 +188,7 @@ def test_check_python_reports_syntax_when_content_starts_with_error_prefix(ws):
 
     result = tools.execute("check_python", {"path": "quebrado.py"})
 
-    assert result.startswith("Erro: sintaxe inválida:")
+    assert result.startswith("Error: Invalid syntax:")
 
 
 def test_search_content_finds_file_starting_with_error_prefix(ws):
@@ -201,7 +205,7 @@ def test_search_content_rejects_blank_query(ws):
 
     result = tools.execute("search_content", {"query": "   "})
 
-    assert "obrigatório" in result
+    assert "required" in result
 
 
 def test_search_content_normalizes_extension_case_and_spaces(ws):
@@ -231,7 +235,7 @@ def test_every_tool_declared_to_the_model_is_implemented(ws):
     assert missing == []
 
 
-def test_every_declared_tool_executes_without_attribute_error(ws):
+def test_every_declared_tool_executes_without_attribute_error(ws, fake_ddgs):
     ws.write("app.py", "x = 1\n")
     ws.write("outro.py", "x = 2\n")
     ws.create_directory("pasta")
@@ -241,6 +245,8 @@ def test_every_declared_tool_executes_without_attribute_error(ws):
         tools=tools,
         config=make_config(),
     )
+
+    fake_ddgs.results = [{"title": "A", "href": "u", "body": "b"}]
 
     arguments = {
         "list_files": {},
@@ -254,6 +260,7 @@ def test_every_declared_tool_executes_without_attribute_error(ws):
         "delete_file": {"path": "novo.py"},
         "search_files": {"query": "app"},
         "search_content": {"query": "x = 1"},
+        "web_search": {"query": "python", "max_results": 1},
         "list_directory": {"path": "pasta"},
         "inspect_file": {"path": "app.py"},
         "check_python": {"path": "app.py"},
@@ -279,7 +286,7 @@ def test_every_declared_tool_executes_without_attribute_error(ws):
     for name in sorted(declared):
         result = tools.execute(name, arguments[name])
         assert "has no attribute" not in str(result)
-        assert not str(result).startswith("Erro: ferramenta desconhecida")
+        assert not str(result).startswith("Error: Unknown tool")
 
 
 @pytest.mark.parametrize(
@@ -295,8 +302,8 @@ def test_every_declared_tool_executes_without_attribute_error(ws):
 def test_new_tools_report_missing_files_as_errors(ws, tool, args):
     result = Tools(ws).execute(tool, args)
 
-    assert result.startswith(f"Erro: ferramenta {tool}:")
-    assert "não encontrado" in result
+    assert result.startswith(f"Error: Tool {tool}:")
+    assert "nao_existe.py" in result
 
 
 def test_rename_file_requires_new_path(ws):
@@ -356,7 +363,7 @@ def test_tree_directory_accepts_dot_slash_as_workspace_root(ws):
     tree = Tools(ws).execute("tree_directory", {"path": "./"})
 
     assert "app.py" in tree
-    assert not tree.startswith("Erro:")
+    assert not tree.startswith("Error:")
 
 
 def test_check_python_accepts_a_utf8_bom(ws):
@@ -364,7 +371,7 @@ def test_check_python_accepts_a_utf8_bom(ws):
     bom_file.write_bytes("\ufeffdef soma(a, b):\n    return a + b\n".encode())
 
     assert Tools(ws).execute("check_python", {"path": "com_bom.py"}) == (
-        "Sintaxe válida: com_bom.py"
+        "Valid syntax: com_bom.py"
     )
 
 
@@ -375,4 +382,179 @@ def test_check_python_still_reports_errors_in_a_bom_file(ws):
 
     result = Tools(ws).execute("check_python", {"path": "bom_quebrado.py"})
 
-    assert result.startswith("Erro: sintaxe inválida:")
+    assert result.startswith("Error: Invalid syntax:")
+
+
+# ============================================================
+# PESQUISA NA INTERNET
+# ============================================================
+
+
+class FakeDDGSError(Exception):
+    pass
+
+
+class FakeRateLimitError(FakeDDGSError):
+    pass
+
+
+class FakeTimeoutError(FakeDDGSError):
+    pass
+
+
+class FakeDDGS:
+    """Cliente de busca falso: nenhum teste toca a rede."""
+
+    results: ClassVar[list] = []
+    error: ClassVar[Exception | None] = None
+    calls: ClassVar[list] = []
+
+    def __init__(self, timeout=None):
+        self.timeout = timeout
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def text(self, query, max_results=5):
+        FakeDDGS.calls.append((query, max_results, self.timeout))
+
+        if FakeDDGS.error is not None:
+            raise FakeDDGS.error
+
+        return list(FakeDDGS.results)
+
+
+@pytest.fixture
+def fake_ddgs(monkeypatch):
+    module = types.ModuleType("ddgs")
+    module.DDGS = FakeDDGS
+    exceptions = types.ModuleType("ddgs.exceptions")
+    exceptions.DDGSException = FakeDDGSError
+    exceptions.RatelimitException = FakeRateLimitError
+    exceptions.TimeoutException = FakeTimeoutError
+    module.exceptions = exceptions
+
+    FakeDDGS.results = []
+    FakeDDGS.error = None
+    FakeDDGS.calls = []
+
+    monkeypatch.setitem(sys.modules, "ddgs", module)
+    monkeypatch.setitem(sys.modules, "ddgs.exceptions", exceptions)
+    return FakeDDGS
+
+
+def test_web_search_formats_results(ws, fake_ddgs):
+    fake_ddgs.results = [
+        {"title": "Docs", "href": "https://example.com/a", "body": "Resumo A"},
+        {"title": "Guia", "href": "https://example.com/b", "body": "Resumo B"},
+    ]
+
+    result = Tools(ws).execute("web_search", {"query": "python", "max_results": 2})
+
+    assert "Result 1" in result
+    assert "Title: Docs" in result
+    assert "URL: https://example.com/a" in result
+    assert "Description: Resumo A" in result
+    assert "Result 2" in result
+    assert fake_ddgs.calls == [("python", 2, Tools.WEB_SEARCH_TIMEOUT)]
+
+
+def test_web_search_defaults_to_five_results(ws, fake_ddgs):
+    fake_ddgs.results = [{"title": "A", "href": "u", "body": "b"}]
+
+    Tools(ws).execute("web_search", {"query": "  python  "})
+
+    assert fake_ddgs.calls == [("python", 5, Tools.WEB_SEARCH_TIMEOUT)]
+
+
+def test_web_search_reports_when_there_are_no_results(ws, fake_ddgs):
+    result = Tools(ws).execute("web_search", {"query": "python"})
+
+    assert result == "No search results found."
+
+
+def test_web_search_falls_back_when_fields_are_missing(ws, fake_ddgs):
+    fake_ddgs.results = [{}]
+
+    result = Tools(ws).execute("web_search", {"query": "python"})
+
+    assert "Title: Untitled" in result
+    assert "URL: URL unavailable" in result
+    assert "Description: No description available" in result
+
+
+def test_web_search_clips_long_descriptions(ws, fake_ddgs):
+    fake_ddgs.results = [
+        {"title": "A", "href": "u", "body": "palavra " * 500},
+    ]
+
+    result = Tools(ws).execute("web_search", {"query": "python"})
+    description = result.split("Description: ", 1)[1]
+
+    assert description.endswith("...")
+    assert len(description) <= Tools.WEB_SEARCH_MAX_DESCRIPTION_CHARS + 3
+
+
+@pytest.mark.parametrize("args", [{}, {"query": ""}, {"query": "   "}, {"query": 7}])
+def test_web_search_requires_a_query(ws, fake_ddgs, args):
+    result = Tools(ws).execute("web_search", args)
+
+    assert result == "Error: The search query is required."
+    assert fake_ddgs.calls == []
+
+
+@pytest.mark.parametrize("value", ["3", 0, 11, True, 2.5, None])
+def test_web_search_validates_max_results(ws, fake_ddgs, value):
+    result = Tools(ws).execute(
+        "web_search",
+        {"query": "python", "max_results": value},
+    )
+
+    assert result.startswith("Error: max_results must be")
+    assert fake_ddgs.calls == []
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (FakeRateLimitError("limite"), "rate limit"),
+        (FakeTimeoutError("timeout"), "timed out"),
+        (FakeDDGSError("servico"), "currently unavailable"),
+        (OSError("sem rede"), "Unable to connect"),
+        (RuntimeError("inesperado"), "unexpected error"),
+    ],
+)
+def test_web_search_reports_the_failure_kind(ws, fake_ddgs, error, expected):
+    fake_ddgs.error = error
+
+    result = Tools(ws).execute("web_search", {"query": "python"})
+
+    assert result.startswith("Error:")
+    assert expected in result
+
+
+def test_web_search_reports_a_missing_package(ws, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ddgs", None)
+
+    result = Tools(ws).execute("web_search", {"query": "python"})
+
+    assert result.startswith("Error: Web search is unavailable")
+    assert "ddgs" in result
+
+
+def test_web_search_is_declared_and_dispatched(ws, fake_ddgs):
+    agent = AgentCore(tools=Tools(ws), config=make_config())
+    declared = {
+        definition["function"]["name"]
+        for definition in agent.tool_definitions
+    }
+
+    assert "web_search" in declared
+
+    fake_ddgs.results = [{"title": "A", "href": "u", "body": "b"}]
+    result = Tools(ws).execute("web_search", {"query": "python"})
+
+    assert result.startswith("Result 1")

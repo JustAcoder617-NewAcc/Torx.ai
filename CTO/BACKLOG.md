@@ -1,10 +1,22 @@
 # Torx.ai — CTO Backlog
 
-Last updated: 2026-12-31 (run 5)
+Last updated: 2027-01-02 (run 7)
 
 Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P0
+
+- (done, run 7) `main` (`4c9634f`) tinha cinco checks vermelhos por um único commit: a
+  tradução de todas as mensagens de `Torx_Coder/tools.py` para inglês não veio com a
+  atualização da suíte, então pytest, Coverage, Python Compatibility Matrix e Mutation
+  Testing falhavam nos mesmos 22 testes, e o Ruff acusava `I001` x2 e `BLE001` x2. As
+  asserções foram atualizadas para o contrato em inglês e o Ruff foi corrigido na fonte.
+  `mypy` e Dependency Audit estavam verdes (o briefing estava errado sobre eles).
+
+- (done, run 7) Regressão real não coberta por teste: `AgentCore._is_error_result()` só
+  reconhecia o prefixo `erro:`, então depois da tradução toda falha de ferramenta era
+  anunciada na interface como sucesso (`tool_end`). Agora `_ERROR_RESULT_PREFIXES` cobre
+  `erro:` e `error:`, com testes nos dois sentidos.
 
 - (done) Seis workflows falhavam no `main` e cada um tinha uma causa real, reproduzida
   a partir do log do job: Build & Package Validation (não havia `pyproject.toml`),
@@ -74,8 +86,18 @@ Priority legend: P0 (critical) → P3 (nice to have).
 
 ## P2
 
-- Mutation score em 48% (1007 de 2097 mutantes mortos, último run completo registrado em
-  `CTO/STATUS.md`). A maioria dos sobreviventes está em ramos de `core.py` (dotenv, mensagens
+- Unificar o idioma do texto das ferramentas: `Torx_Coder/tools.py` responde em inglês e
+  `Torx_Coder/workspace.py` em português, o que produz mensagens misturadas como
+  `Error: Tool move_file: Arquivo não encontrado: x.py`. A troca exige reescrever ~35
+  mensagens do workspace e as asserções correspondentes; por isso ficou fora do PR de
+  recuperação de CI.
+
+- `web_search` devolve o que o backend de busca entregar. O `SYSTEM` do Modelfile manda o
+  modelo analisar os resultados, mas não há filtro de confiabilidade da fonte nem limite
+  de quantas buscas por tarefa.
+
+- Mutation score em 49,3% (1098 de 2226 mutantes mortos, run 7). A maioria dos
+  sobreviventes está em ramos de `core.py` (dotenv, mensagens
   de erro) que nenhum teste verifica. Antes de fixar um piso, ampliar a seleção de testes do
   mutmut além de `tests/test_agent_core.py`.
 - Manter os SHAs fixados em `uses:` atualizados junto com o comentário `# vN`; o
@@ -96,10 +118,9 @@ Priority legend: P0 (critical) → P3 (nice to have).
   padrão é derivado dele (`num_ctx × 3 caracteres/token × 75%` = 9216).
 - (done) Enviar `num_ctx` também no cliente de streaming do Torx-Chat: feito em run 6
   (`CHAT_NUM_CTX`, padrão 2048, com orçamento derivado).
-- Adicionar `AGENT_MAX_TOKENS` (`num_predict`) ao agente: sem limite, uma geração
-  descontrolada pode consumir toda a janela antes de o histórico ser compactado. O
-  padrão precisa continuar sendo o do Ollama (`-1`) para não truncar `write_file` de
-  arquivos grandes; por isso a variável deve ser opcional.
+- (done, run 7) `AGENT_MAX_TOKENS` (`num_predict`) já existe: `OLLAMA_NUM_PREDICT` está
+  em `ENV_VAR_NAMES` e vai em `options` de toda requisição do agente. Entrada mantida
+  apenas para registro histórico.
 - O `MAX_TOOL_RESULT_CHARS` do agente (12000) é maior que o orçamento de contexto padrão
   (9216). Com `AGENT_NUM_CTX=4096` um único resultado de ferramenta já estoura o
   orçamento e o corte não pode descartar o turno atual. Avaliar um teto derivado do

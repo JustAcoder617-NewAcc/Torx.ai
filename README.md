@@ -115,9 +115,15 @@ Ferramentas expostas ao agente:
 - Escrita e organização: `write_file`, `edit_file`, `delete_file`, `create_directory`, `rename_file`, `copy_file`,
   `move_file`.
 - Verificação e metadados: `check_python`, `get_file_info`, `get_file_hash`, `compare_files`, `count_lines`.
+- Rede: `web_search`.
 
-> Todas as ferramentas acima são executadas por `Torx_Coder/workspace.py`. Os caminhos são relativos à raiz do workspace
-> e validados antes de qualquer operação.
+> Todas as ferramentas de arquivo são executadas por `Torx_Coder/workspace.py`. Os caminhos são relativos à raiz do
+> workspace e validados antes de qualquer operação.
+
+`web_search` é a única ferramenta que acessa a internet: ela envia o texto da consulta para um mecanismo de busca
+público (pacote `ddgs`) e devolve título, URL e resumo de até 10 resultados. Nada do workspace é enviado, e o resultado
+é cortado antes de voltar ao modelo para não consumir o orçamento de contexto. Em redes sem saída para a internet, a
+ferramenta apenas devolve um erro e o agente continua trabalhando com os arquivos locais.
 
 O agente também bloqueia acesso a diretórios como `.git`, `.venv` e `__pycache__`, a arquivos sensíveis (`.env`, chaves
 e certificados) e a links simbólicos, e não executa código nem comandos de sistema.

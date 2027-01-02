@@ -119,6 +119,7 @@ def test_tool_definitions():
         "delete_file",
         "search_files",
         "search_content",
+        "web_search",
         "list_directory",
         "inspect_file",
         "check_python",
@@ -549,6 +550,14 @@ def test_error_result_requires_error_prefix():
     assert not AgentCore._is_error_result("conteudo normal")
 
 
+def test_error_result_accepts_the_english_prefix_of_the_tools():
+    """As ferramentas respondem "Error: ..."; sem isso a falha virava sucesso."""
+
+    assert AgentCore._is_error_result("Error: Tool read_file: boom")
+    assert AgentCore._is_error_result("  ERROR: unavailable")
+    assert not AgentCore._is_error_result("Error reading the file")
+
+
 def test_reset_clears_the_history():
     agent = make_agent()
     agent.messages.append({"role": "user", "content": "oi"})
@@ -650,7 +659,7 @@ def test_chat_runs_real_file_tools_end_to_end(mock_post, tmp_path, monkeypatch):
     assert tool_results == [
         "Diretório criado: pkg",
         "Arquivo salvo: pkg/app.py",
-        "Sintaxe válida: pkg/app.py",
+        "Valid syntax: pkg/app.py",
     ]
 
 
@@ -684,6 +693,39 @@ def test_chat_recovers_when_tool_reports_error(mock_post, tmp_path, monkeypatch)
     assert answer == "Arquivo ausente."
     assert any(event.kind == "tool_error" for event in events)
     assert agent.messages[2]["content"] == "Erro: arquivo não encontrado."
+
+
+@patch.object(requests, "post")
+def test_chat_emits_tool_error_for_an_english_tool_failure(mock_post, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    from Torx_Coder.tools import Tools
+    from Torx_Coder.workspace import Workspace
+
+    agent = AgentCore(
+        tools=Tools(Workspace(tmp_path)),
+        config=make_config(max_iterations=4),
+    )
+
+    mock_post.side_effect = [
+        mock_response(
+            '{"message": {"role": "assistant", "content": "", "tool_calls": ['
+            '{"function": {"name": "check_python", '
+            '"arguments": {"path": "nao_existe.py"}}}]}}'
+        ),
+        mock_response(
+            '{"message": {"role": "assistant", "content": "Arquivo ausente."}}'
+        ),
+    ]
+
+    events = []
+    agent.on_event = events.append
+    agent.chat("verifique nao_existe.py")
+
+    tool_events = [event for event in events if event.kind.startswith("tool_")]
+
+    assert [event.kind for event in tool_events] == ["tool_start", "tool_error"]
+    assert tool_events[-1].message.startswith("check_python -> Error:")
 
 
 def test_load_config_ignores_the_env_file_of_the_workspace(tmp_path, monkeypatch):
