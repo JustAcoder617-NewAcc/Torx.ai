@@ -502,3 +502,19 @@ def test_web_search_reports_when_nothing_is_found(ws, monkeypatch):
     result = Tools(ws).execute("web_search", {"query": "torx"})
 
     assert result == "Nenhum resultado de busca encontrado."
+
+
+def test_web_search_skips_malformed_results(ws, monkeypatch):
+    _patch_web_search(
+        monkeypatch,
+        [
+            "resultado fora do formato",
+            {"title": "Torx", "href": "https://example.com", "body": "ok"},
+        ],
+    )
+
+    result = Tools(ws).execute("web_search", {"query": "torx"})
+
+    assert "falha inesperada" not in result
+    assert "Resultado 1" in result
+    assert "Título: Torx" in result

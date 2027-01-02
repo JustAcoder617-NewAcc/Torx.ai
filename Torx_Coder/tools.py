@@ -416,6 +416,10 @@ class Tools:
                     )
                 )
 
+            # Um item fora do formato esperado não pode descartar a busca
+            # inteira: as entradas válidas continuam sendo devolvidas.
+            results = [item for item in results if isinstance(item, dict)]
+
             if not results:
                 return "Nenhum resultado de busca encontrado."
 
