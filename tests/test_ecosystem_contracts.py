@@ -250,3 +250,47 @@ def test_coder_reads_only_the_root_env_file(tmp_path):
 
     assert rooted.returncode == 0
     assert rooted.stdout.strip().splitlines()[-1] == "root:2b"
+
+
+# ---------------------------------------------------------------------------
+# requirements.txt e metadados do pacote: a mesma lista de dependencias
+# ---------------------------------------------------------------------------
+
+def _requirement_names(lines):
+    names = set()
+
+    for line in lines:
+        text = line.split("#", 1)[0].strip()
+
+        if not text:
+            continue
+
+        for separator in ("==", ">=", "<=", "~=", "!=", ">", "<", "["):
+            text = text.split(separator, 1)[0]
+
+        names.add(text.strip().lower().replace("_", "-"))
+
+    return names
+
+
+def test_packaged_install_declares_every_runtime_requirement():
+    """Quem instala pelo pacote nao le o requirements.txt.
+
+    Uma dependencia declarada apenas no requirements.txt falta em tempo de
+    execucao: foi assim que `ddgs`, usada pela ferramenta web_search, ficou
+    fora do pacote.
+    """
+
+    import tomllib
+
+    metadata = tomllib.loads(
+        (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+
+    declared = _requirement_names(metadata["project"]["dependencies"])
+    required = _requirement_names(
+        (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    )
+
+    assert required <= declared, sorted(required - declared)
+

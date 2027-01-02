@@ -581,7 +581,7 @@ class AgentCore:
                     }
                 }
             },
-                        {
+            {
                 "type": "function",
                 "function": {
                     "name": "web_search",

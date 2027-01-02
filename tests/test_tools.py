@@ -1,3 +1,6 @@
+import socket
+import sys
+
 import pytest
 from conftest import make_config
 
@@ -231,11 +234,18 @@ def test_every_tool_declared_to_the_model_is_implemented(ws):
     assert missing == []
 
 
-def test_every_declared_tool_executes_without_attribute_error(ws):
+def test_every_declared_tool_executes_without_attribute_error(ws, monkeypatch):
     ws.write("app.py", "x = 1\n")
     ws.write("outro.py", "x = 2\n")
     ws.create_directory("pasta")
     tools = Tools(ws)
+
+    # web_search sai daqui pela falha de conexão: o teste não pode depender
+    # da internet nem gastar o tempo limite da verificação de rede.
+    def offline(*args, **kwargs):
+        raise OSError("sem rede")
+
+    monkeypatch.setattr(socket, "create_connection", offline)
 
     agent = AgentCore(
         tools=tools,
@@ -254,6 +264,7 @@ def test_every_declared_tool_executes_without_attribute_error(ws):
         "delete_file": {"path": "novo.py"},
         "search_files": {"query": "app"},
         "search_content": {"query": "x = 1"},
+        "web_search": {"query": "torx"},
         "list_directory": {"path": "pasta"},
         "inspect_file": {"path": "app.py"},
         "check_python": {"path": "app.py"},
@@ -376,3 +387,134 @@ def test_check_python_still_reports_errors_in_a_bom_file(ws):
     result = Tools(ws).execute("check_python", {"path": "bom_quebrado.py"})
 
     assert result.startswith("Erro: sintaxe inválida:")
+
+
+def test_tool_errors_keep_the_prefix_the_agent_recognises(ws):
+    """O agente só marca `tool_error` quando o resultado começa com "Erro:".
+
+    `AgentCore._is_error_result` compara com o prefixo em português; uma
+    mensagem de falha em outro idioma seria exibida na interface como sucesso.
+    """
+
+    tools = Tools(ws)
+
+    assert AgentCore._is_error_result(
+        tools.execute("read_file", {"path": "nao_existe.py"})
+    )
+    assert AgentCore._is_error_result(
+        tools.execute("check_python", {"path": "nao_existe.py"})
+    )
+    assert AgentCore._is_error_result(tools.execute("nao_existe", {}))
+
+    ws.write("ok.py", "x = 1\n")
+    assert not AgentCore._is_error_result(
+        tools.execute("check_python", {"path": "ok.py"})
+    )
+
+
+class _FakeConnection:
+    def close(self):
+        pass
+
+
+def _patch_web_search(monkeypatch, results):
+    """Substitui o cliente de busca para o teste não sair da máquina."""
+
+    import ddgs
+
+    class _FakeDDGS:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exception):
+            return False
+
+        def text(self, query, max_results=5):
+            return results
+
+    monkeypatch.setattr(ddgs, "DDGS", _FakeDDGS)
+    monkeypatch.setattr(
+        socket, "create_connection", lambda *_args, **_kwargs: _FakeConnection()
+    )
+
+
+def test_web_search_validates_arguments(ws, monkeypatch):
+    tools = Tools(ws)
+    _patch_web_search(monkeypatch, [])
+
+    assert tools.execute("web_search", {"query": "   "}) == (
+        "Erro: o termo de busca é obrigatório."
+    )
+    assert tools.execute(
+        "web_search", {"query": "torx", "max_results": "5"}
+    ) == "Erro: max_results precisa ser um inteiro."
+    assert tools.execute(
+        "web_search", {"query": "torx", "max_results": 99}
+    ) == "Erro: max_results precisa estar entre 1 e 10."
+
+
+def test_web_search_reports_a_missing_connection(ws, monkeypatch):
+    def offline(*args, **kwargs):
+        raise OSError("sem rede")
+
+    monkeypatch.setattr(socket, "create_connection", offline)
+
+    result = Tools(ws).execute("web_search", {"query": "torx"})
+
+    assert result.startswith("Erro: nenhuma conexão")
+
+
+def test_web_search_reports_a_missing_ddgs_package(ws, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ddgs", None)
+
+    result = Tools(ws).execute("web_search", {"query": "torx"})
+
+    assert "ddgs" in result
+    assert result.startswith("Erro:")
+
+
+def test_web_search_formats_the_results(ws, monkeypatch):
+    _patch_web_search(
+        monkeypatch,
+        [
+            {
+                "title": "Torx",
+                "href": "https://example.com/torx",
+                "body": "Chatbot local",
+            }
+        ],
+    )
+
+    result = Tools(ws).execute("web_search", {"query": "torx"})
+
+    assert "Resultado 1" in result
+    assert "Título: Torx" in result
+    assert "URL: https://example.com/torx" in result
+    assert "Descrição: Chatbot local" in result
+
+
+def test_web_search_reports_when_nothing_is_found(ws, monkeypatch):
+    _patch_web_search(monkeypatch, [])
+
+    result = Tools(ws).execute("web_search", {"query": "torx"})
+
+    assert result == "Nenhum resultado de busca encontrado."
+
+
+def test_web_search_skips_malformed_results(ws, monkeypatch):
+    _patch_web_search(
+        monkeypatch,
+        [
+            "resultado fora do formato",
+            {"title": "Torx", "href": "https://example.com", "body": "ok"},
+        ],
+    )
+
+    result = Tools(ws).execute("web_search", {"query": "torx"})
+
+    assert "falha inesperada" not in result
+    assert "Resultado 1" in result
+    assert "Título: Torx" in result

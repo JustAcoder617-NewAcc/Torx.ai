@@ -118,6 +118,11 @@ Ferramentas expostas ao agente:
 - Escrita e organização: `write_file`, `edit_file`, `delete_file`, `create_directory`, `rename_file`, `copy_file`,
   `move_file`.
 - Verificação e metadados: `check_python`, `get_file_info`, `get_file_hash`, `compare_files`, `count_lines`.
+- Internet: `web_search` (até 10 resultados, via pacote `ddgs`). É a única ferramenta que sai da máquina: todas as
+  demais são locais.
+
+> Todas as ferramentas de arquivo são executadas por `Torx_Coder/workspace.py`. Os caminhos são relativos à raiz do
+> workspace e validados antes de qualquer operação. O `web_search` só envia o texto da busca para o serviço de busca.
 - Internet: `web_search`, que pesquisa na web com a biblioteca `ddgs`. Recebe `query` e `max_results` (inteiro entre 1 e
   10, padrão 5), verifica antes se há conexão e devolve título, URL e descrição de cada resultado.
 
