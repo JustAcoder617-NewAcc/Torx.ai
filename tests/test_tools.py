@@ -429,7 +429,7 @@ def _patch_web_search(monkeypatch, results):
         def __enter__(self):
             return self
 
-        def __exit__(self, *exception):
+        def __exit__(self, *_exception):
             return False
 
         def text(self, query, max_results=5):
@@ -437,7 +437,7 @@ def _patch_web_search(monkeypatch, results):
 
     monkeypatch.setattr(ddgs, "DDGS", _FakeDDGS)
     monkeypatch.setattr(
-        socket, "create_connection", lambda *a, **k: _FakeConnection()
+        socket, "create_connection", lambda *_args, **_kwargs: _FakeConnection()
     )
 
 
